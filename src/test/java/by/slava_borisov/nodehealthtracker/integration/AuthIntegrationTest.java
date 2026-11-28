@@ -24,8 +24,16 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,9 +43,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:auth_integration;DB_CLOSE_DELAY=-1",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.liquibase.enabled=false"
+        "spring.datasource.url=${nht.auth-test.url:jdbc:h2:mem:auth_integration;DB_CLOSE_DELAY=-1}",
+        "spring.datasource.driver-class-name=${nht.auth-test.driver:org.h2.Driver}",
+        "spring.datasource.username=${nht.auth-test.username:sa}",
+        "spring.datasource.password=${nht.auth-test.password:}",
+        "spring.jpa.hibernate.ddl-auto=${nht.auth-test.ddl-auto:create-drop}",
+        "spring.liquibase.enabled=${nht.auth-test.liquibase:false}"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -273,6 +284,175 @@ class AuthIntegrationTest {
                 "newPassword", "anotherPassword123"
         ))
                 .andExpect(status().isBadRequest());
+    }
+
+
+    @Test
+    @DisplayName("Одновременное подтверждение почты одним кодом")
+    void concurrentEmailConfirmation_onlyOneSucceeds() throws Exception {
+        String code = register();
+
+        List<Integer> statuses = runConcurrently(
+                2,
+                () -> confirm(code)
+                        .andReturn()
+                        .getResponse()
+                        .getStatus()
+        );
+
+        assertEquals(List.of(204, 400), statuses);
+        assertTrue(findUser().isEmailVerified());
+        assertNotNull(findToken().getUsedAt());
+    }
+
+    @Test
+    @DisplayName("Одновременные неправильные попытки не превышают установленный лимит")
+    void concurrentWrongCodes_respectAttemptLimit() throws Exception {
+        String code = register();
+        String wrongCode = code.equals("000000") ? "111111" : "000000";
+
+        List<Integer> statuses = runConcurrently(
+                8,
+                () -> confirm(wrongCode)
+                        .andReturn()
+                        .getResponse()
+                        .getStatus()
+        );
+
+        assertEquals(8, statuses.size());
+        assertTrue(statuses.stream().allMatch(status -> status == 400));
+
+        assertEquals(5, findToken().getFailedAttempts());
+        assertNull(findToken().getUsedAt());
+        assertFalse(findUser().isEmailVerified());
+
+        confirm(code)
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Одновременное восстановление пароля одним токеном")
+    void concurrentPasswordReset_onlyOneSucceeds() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(PASSWORD);
+        String resetToken = requestPasswordReset();
+
+        List<Integer> statuses = runConcurrently(
+                2,
+                () -> postRequest("/password-reset/confirm", Map.of(
+                        "token", resetToken,
+                        "newPassword", NEW_PASSWORD
+                ))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus()
+        );
+
+        assertEquals(List.of(204, 400), statuses);
+
+        profile(jwt)
+                .andExpect(status().isUnauthorized());
+
+        login(PASSWORD)
+                .andExpect(status().isUnauthorized());
+
+        login(NEW_PASSWORD)
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Одновременная повторная отправка создаёт только одно письмо")
+    void concurrentResend_sendsOnlyOneEmail() throws Exception {
+        register();
+
+        EmailVerificationToken previousToken = findToken();
+
+        previousToken.setCreatedAt(
+                LocalDateTime.now().minusMinutes(2)
+        );
+
+        tokenRepository.saveAndFlush(previousToken);
+
+        clearInvocations(verificationMailService);
+
+        List<Integer> statuses = runConcurrently(
+                2,
+                () -> postRequest("/email-verification/resend", Map.of(
+                        "email", email
+                ))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus()
+        );
+
+        assertEquals(List.of(204, 204), statuses);
+
+        ArgumentCaptor<String> codeCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService, times(1))
+                .sendVerificationCode(
+                        eq(email),
+                        codeCaptor.capture(),
+                        any(LocalDateTime.class)
+                );
+
+        assertEquals(previousToken.getId(), findToken().getId());
+        assertEquals(0, findToken().getFailedAttempts());
+        assertNull(findToken().getUsedAt());
+
+        confirm(codeCaptor.getValue())
+                .andExpect(status().isNoContent());
+
+        assertTrue(findUser().isEmailVerified());
+    }
+
+    private List<Integer> runConcurrently(
+            int count,
+            Callable<Integer> request
+    ) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(count);
+        CountDownLatch ready = new CountDownLatch(count);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            List<Future<Integer>> futures = new ArrayList<>();
+
+            for (int i = 0; i < count; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Не удалось синхронизировать запросы"
+                        );
+                    }
+
+                    return request.call();
+                }));
+            }
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+
+            start.countDown();
+
+            List<Integer> statuses = new ArrayList<>();
+
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(30, TimeUnit.SECONDS));
+            }
+
+            statuses.sort(Integer::compareTo);
+
+            return statuses;
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 
     private String register() throws Exception {
