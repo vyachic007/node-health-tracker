@@ -17,6 +17,7 @@ import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.CurrentUserService;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationMailService;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationService;
+import by.slava_borisov.nodehealthtracker.util.EmailVerificationCodeHasher;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final EmailVerificationMailService emailVerificationMailService;
     private final EmailVerificationProperties emailVerificationProperties;
     private final PasswordEncoder passwordEncoder;
+    private final EmailVerificationCodeHasher emailVerificationCodeHasher;
     private final CurrentUserService currentUserService;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
 
@@ -73,6 +75,10 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         LocalDateTime now = LocalDateTime.now();
 
         verifyCode(token, user, normalizedEmail, request.code(), now);
+
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw recordFailedAttempt(token, user);
+        }
 
         user.setEmailVerified(true);
         user.setUpdatedAt(now);
@@ -193,19 +199,31 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     ) {
         validateToken(token, email, now);
 
-        if (!passwordEncoder.matches(code, token.getCodeHash())) {
-            token.setFailedAttempts(token.getFailedAttempts() + 1);
-
-            emailVerificationTokenRepository.save(token);
-
-            log.warn(
-                    "Неверный код подтверждения электронной почты: userId={}, failedAttempts={}",
-                    user.getId(),
-                    token.getFailedAttempts()
-            );
-
-            throw invalidCodeException();
+        if (!emailVerificationCodeHasher.matches(
+                user.getId(),
+                email,
+                code,
+                token.getCodeHash()
+        )) {
+            throw recordFailedAttempt(token, user);
         }
+    }
+
+    private InvalidOperationException recordFailedAttempt(
+            EmailVerificationToken token,
+            User user
+    ) {
+        token.setFailedAttempts(token.getFailedAttempts() + 1);
+
+        emailVerificationTokenRepository.save(token);
+
+        log.warn(
+                "Неудачная попытка подтверждения почты: userId={}, failedAttempts={}",
+                user.getId(),
+                token.getFailedAttempts()
+        );
+
+        return invalidCodeException();
     }
 
     private void issueVerificationCode(User user) {
@@ -240,7 +258,9 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
 
         token.setUser(user);
         token.setEmail(email);
-        token.setCodeHash(passwordEncoder.encode(code));
+        token.setCodeHash(
+                emailVerificationCodeHasher.hash(user.getId(), email, code)
+        );
         token.setFailedAttempts(0);
         token.setCreatedAt(now);
         token.setExpiresAt(

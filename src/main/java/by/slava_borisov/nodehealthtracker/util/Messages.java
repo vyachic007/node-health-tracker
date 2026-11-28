@@ -611,7 +611,7 @@ public final class Messages {
             """;
 
     public static final String EMAIL_VERIFICATION_CODE_INVALID =
-            "Код подтверждения недействителен, просрочен или исчерпано количество попыток";
+            "Неверные данные подтверждения, код просрочен или исчерпано количество попыток";
 
     public static final String EMAIL_NOT_VERIFIED =
             "Электронная почта не подтверждена";
@@ -624,4 +624,7 @@ public final class Messages {
 
     public static final String EMAIL_VERIFICATION_RESEND_TOO_SOON =
             "Повторный запрос кода подтверждения пока недоступен";
+
+    public static final String MAIL_DELIVERY_UNAVAILABLE =
+            "Отправка электронной почты временно недоступна. Повторите попытку позже";
 }

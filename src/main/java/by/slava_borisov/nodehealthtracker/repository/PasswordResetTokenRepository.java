@@ -13,6 +13,11 @@ public interface PasswordResetTokenRepository extends JpaRepository<PasswordRese
 
     Optional<PasswordResetToken> findByTokenHash(String tokenHash);
 
+    boolean existsByUserIdAndCreatedAtAfter(
+            Long userId,
+            LocalDateTime createdAt
+    );
+
     @Query("SELECT t.user.id FROM PasswordResetToken t WHERE t.tokenHash = :tokenHash")
     Optional<Long> findUserIdByTokenHash(@Param("tokenHash") String tokenHash);
 

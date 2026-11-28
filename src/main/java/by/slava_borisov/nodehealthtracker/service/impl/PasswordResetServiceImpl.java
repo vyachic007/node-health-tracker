@@ -31,6 +31,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PasswordResetServiceImpl implements PasswordResetService {
 
+    private static final long RESET_RESEND_INTERVAL_SECONDS = 60;
+
     private static final long RESET_TOKEN_TTL_MINUTES = 30;
     private static final String TOKEN_HASH_ALGORITHM = "SHA-256";
 
@@ -131,6 +133,18 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         String tokenHash = hashToken(rawToken);
 
         LocalDateTime now = LocalDateTime.now();
+
+        if (passwordResetTokenRepository.existsByUserIdAndCreatedAtAfter(
+                user.getId(),
+                now.minusSeconds(RESET_RESEND_INTERVAL_SECONDS)
+        )) {
+            log.info(
+                    "Повторный запрос восстановления пароля ограничен: userId={}",
+                    user.getId()
+            );
+
+            return;
+        }
 
         passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 

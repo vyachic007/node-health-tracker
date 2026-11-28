@@ -27,6 +27,14 @@ public record EmailVerificationConfirmRequest(
         )
         @NotBlank
         @Pattern(regexp = "[0-9]{6}")
-        String code
+        String code,
+
+        @Schema(
+                description = "Пароль зарегистрированного аккаунта",
+                format = "password"
+        )
+        @NotBlank
+        @Size(max = 255)
+        String password
 ) {
 }

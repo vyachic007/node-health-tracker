@@ -372,6 +372,14 @@ public class AuthController {
                                             """
                             )
                     )
+            ),
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "Отправка электронной почты временно недоступна",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
             )
     })
     @PostMapping("/register")
@@ -497,7 +505,7 @@ public class AuthController {
             summary = "Подтвердить электронную почту",
             description = """
                     Подтверждает электронную почту пользователя с помощью
-                    одноразового шестизначного кода.
+                    одноразового шестизначного кода и пароля аккаунта.
                     """
     )
     @ApiResponses({
@@ -547,7 +555,7 @@ public class AuthController {
             ),
             @ApiResponse(
                     responseCode = "500",
-                    description = "Внутренняя ошибка сервера или ошибка отправки письма",
+                    description = "Внутренняя ошибка сервера",
                     content = @Content(
                             mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponse.class)
@@ -577,7 +585,15 @@ public class AuthController {
             @ApiResponse(responseCode = "401", description = "Ошибка авторизации или неверный пароль"),
             @ApiResponse(responseCode = "403", description = "Доступ запрещён"),
             @ApiResponse(responseCode = "409", description = "Email уже используется"),
-            @ApiResponse(responseCode = "500", description = "Внутренняя ошибка сервера")
+            @ApiResponse(responseCode = "500", description = "Внутренняя ошибка сервера"),
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "Отправка электронной почты временно недоступна",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
+            )
     })
     @PostMapping("/me/email-change/request")
     public ResponseEntity<Void> requestEmailChange(

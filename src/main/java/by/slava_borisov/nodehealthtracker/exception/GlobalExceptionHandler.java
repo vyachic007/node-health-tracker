@@ -8,6 +8,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.MailException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -146,6 +147,33 @@ public class GlobalExceptionHandler {
                 HttpStatus.NOT_FOUND,
                 Messages.RESOURCE_NOT_FOUND,
                 request.getRequestURI()
+        );
+    }
+
+    @ExceptionHandler(MailException.class)
+    public ResponseEntity<?> handleMailException(
+            MailException exception,
+            HttpServletRequest request
+    ) {
+        String path = request.getRequestURI();
+        String endpoint = path.substring(request.getContextPath().length());
+
+        log.warn(
+                "Ошибка отправки электронной почты: method={}, path={}, exceptionType={}",
+                request.getMethod(),
+                path,
+                exception.getClass().getSimpleName()
+        );
+
+        if ("/api/auth/password-reset/request".equals(endpoint)
+                || "/api/auth/email-verification/resend".equals(endpoint)) {
+            return ResponseEntity.noContent().build();
+        }
+
+        return buildErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                Messages.MAIL_DELIVERY_UNAVAILABLE,
+                path
         );
     }
 
