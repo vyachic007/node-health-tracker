@@ -14,9 +14,11 @@ import by.slava_borisov.nodehealthtracker.model.enums.IncidentStatus;
 import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
 import by.slava_borisov.nodehealthtracker.repository.CheckResultRepository;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.IncidentRepository;
 import by.slava_borisov.nodehealthtracker.repository.NetworkNodeRepository;
 import by.slava_borisov.nodehealthtracker.repository.NetworkServiceRepository;
+import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.AuditLogService;
 import by.slava_borisov.nodehealthtracker.service.CurrentUserService;
@@ -63,6 +65,12 @@ class AdminServiceImplTest {
 
     @Mock
     private AuditLogService auditLogService;
+
+    @Mock
+    private PasswordResetTokenRepository passwordResetTokenRepository;
+
+    @Mock
+    private EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @InjectMocks
     private AdminServiceImpl adminService;
@@ -199,7 +207,7 @@ class AdminServiceImplTest {
     @DisplayName("Обновить статус пользователя - успешно")
     void updateUserStatus_success() {
         User userToUpdate = createUser(2L, "user@test.com", "user", RoleName.ROLE_USER, UserStatus.ACTIVE);
-        when(userRepository.findById(2L)).thenReturn(Optional.of(userToUpdate));
+        when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(userToUpdate));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserBlockRequest request = new UserBlockRequest(UserStatus.BLOCKED);
@@ -207,6 +215,15 @@ class AdminServiceImplTest {
 
         assertNotNull(result);
         assertEquals(UserStatus.BLOCKED, result.status());
+        assertNotNull(userToUpdate.getCredentialsChangedAt());
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                2L,
+                userToUpdate.getCredentialsChangedAt()
+        );
+
+        verify(emailVerificationTokenRepository).findByUserId(2L);
+
         verify(auditLogService).log(
                 eq(AuditActionType.USER_BLOCKED),
                 anyString(),
@@ -218,7 +235,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Обновить статус пользователя - админ пытается заблокировать себя")
     void updateUserStatus_adminBlocksSelf_throwsException() {
-        when(userRepository.findById(1L))
+        when(userRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(adminUser));
 
         UserBlockRequest request = new UserBlockRequest(UserStatus.BLOCKED);
@@ -231,7 +248,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Обновить статус пользователя - пользователь не найден")
     void updateUserStatus_userNotFound_throwsException() {
-        when(userRepository.findById(999L))
+        when(userRepository.findByIdForUpdate(999L))
                 .thenReturn(Optional.empty());
 
         UserBlockRequest request = new UserBlockRequest(UserStatus.BLOCKED);
@@ -252,7 +269,7 @@ class AdminServiceImplTest {
                 RoleName.ROLE_USER,
                 UserStatus.ACTIVE);
 
-        when(userRepository.findById(2L))
+        when(userRepository.findByIdForUpdate(2L))
                 .thenReturn(Optional.of(userToUpdate));
 
         when(userRepository.save(any(User.class)))
@@ -265,6 +282,15 @@ class AdminServiceImplTest {
 
         assertNotNull(result);
         assertEquals(RoleName.ROLE_ADMIN, result.role());
+        assertNotNull(userToUpdate.getCredentialsChangedAt());
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                2L,
+                userToUpdate.getCredentialsChangedAt()
+        );
+
+        verify(emailVerificationTokenRepository).findByUserId(2L);
+
         verify(auditLogService).log(
                 eq(AuditActionType.USER_ROLE_UPDATED),
                 anyString(),
@@ -276,7 +302,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Обновить роль пользователя - админ пытается изменить свою роль")
     void updateUserRole_adminChangesOwnRole_throwsException() {
-        when(userRepository.findById(1L))
+        when(userRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(adminUser));
 
         UserRoleUpdateRequest request = new UserRoleUpdateRequest(RoleName.ROLE_USER);
@@ -289,7 +315,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Обновить роль пользователя - пользователь не найден")
     void updateUserRole_userNotFound_throwsException() {
-        when(userRepository.findById(999L))
+        when(userRepository.findByIdForUpdate(999L))
                 .thenReturn(Optional.empty());
 
         UserRoleUpdateRequest request = new UserRoleUpdateRequest(RoleName.ROLE_ADMIN);
@@ -311,7 +337,7 @@ class AdminServiceImplTest {
                 UserStatus.ACTIVE
         );
 
-        when(userRepository.findById(2L))
+        when(userRepository.findByIdForUpdate(2L))
                 .thenReturn(Optional.of(userToDelete));
 
         when(userRepository.save(any(User.class)))
@@ -323,6 +349,15 @@ class AdminServiceImplTest {
 
         assertNotNull(result);
         assertEquals(UserStatus.BLOCKED, result.status());
+        assertNotNull(userToDelete.getCredentialsChangedAt());
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                2L,
+                userToDelete.getCredentialsChangedAt()
+        );
+
+        verify(emailVerificationTokenRepository).findByUserId(2L);
+
         verify(auditLogService).log(
                 eq(AuditActionType.USER_BLOCKED),
                 anyString(),
@@ -334,7 +369,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Удалить пользователя - админ пытается удалить себя")
     void deleteUser_adminDeletesSelf_throwsException() {
-        when(userRepository.findById(1L))
+        when(userRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(adminUser));
 
         assertThrows(InvalidOperationException.class, () ->
@@ -345,7 +380,7 @@ class AdminServiceImplTest {
     @Test
     @DisplayName("Удалить пользователя - пользователь не найден")
     void deleteUser_userNotFound_throwsException() {
-        when(userRepository.findById(999L))
+        when(userRepository.findByIdForUpdate(999L))
                 .thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () ->

@@ -1,0 +1,390 @@
+package by.slava_borisov.nodehealthtracker.integration;
+
+import by.slava_borisov.nodehealthtracker.model.entity.EmailVerificationToken;
+import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
+import by.slava_borisov.nodehealthtracker.repository.UserRepository;
+import by.slava_borisov.nodehealthtracker.service.EmailVerificationMailService;
+import by.slava_borisov.nodehealthtracker.service.PasswordResetMailService;
+import by.slava_borisov.nodehealthtracker.util.Messages;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mail.MailSendException;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:auth_integration;DB_CLOSE_DELAY=-1",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.liquibase.enabled=false"
+})
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@DisplayName("Интеграционные тесты авторизации")
+class AuthIntegrationTest {
+
+    private static final String PASSWORD = "password123";
+    private static final String NEW_PASSWORD = "newPassword123";
+
+    private static final AtomicInteger CLIENT_SEQUENCE =
+            new AtomicInteger();
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private EmailVerificationTokenRepository tokenRepository;
+
+    @MockitoBean
+    private EmailVerificationMailService verificationMailService;
+
+    @MockitoBean
+    private PasswordResetMailService passwordResetMailService;
+
+    private String email;
+    private String username;
+    private String newEmail;
+    private String clientAddress;
+
+    @BeforeEach
+    void setUp() {
+        String suffix = UUID.randomUUID().toString();
+
+        username = "auth_" + suffix;
+        email = username + "@example.com";
+        newEmail = "new_" + email;
+
+        clientAddress = "192.0.2." + CLIENT_SEQUENCE.incrementAndGet();
+    }
+
+    @Test
+    @DisplayName("Регистрация, подтверждение почты и вход")
+    void registrationVerificationAndLogin_success() throws Exception {
+        String code = register();
+
+        User user = findUser();
+
+        assertFalse(user.isEmailVerified());
+
+        login(PASSWORD)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message")
+                        .value(Messages.EMAIL_NOT_VERIFIED));
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        assertTrue(findUser().isEmailVerified());
+        assertNotNull(findToken().getUsedAt());
+
+        String jwt = loginAndGetToken(PASSWORD);
+
+        profile(jwt)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.emailVerified").value(true));
+
+        confirm(code)
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Неудачные попытки сохраняются в базе данных")
+    void wrongCode_attemptsPersistInDatabase() throws Exception {
+        String code = register();
+        String wrongCode = code.equals("000000") ? "111111" : "000000";
+
+        for (int i = 1; i <= 5; i++) {
+            confirm(wrongCode)
+                    .andExpect(status().isBadRequest());
+
+            assertEquals(i, findToken().getFailedAttempts());
+        }
+
+        confirm(code)
+                .andExpect(status().isBadRequest());
+
+        assertEquals(5, findToken().getFailedAttempts());
+        assertFalse(findUser().isEmailVerified());
+        assertNull(findToken().getUsedAt());
+    }
+
+    @Test
+    @DisplayName("Ошибка SMTP откатывает регистрацию пользователя")
+    void registration_mailFailure_rollsBack() throws Exception {
+        doThrow(new MailSendException("Test SMTP failure"))
+                .when(verificationMailService)
+                .sendVerificationCode(
+                        eq(email),
+                        anyString(),
+                        any(LocalDateTime.class)
+                );
+
+        postRequest("/register", Map.of(
+                "email", email,
+                "username", username,
+                "password", PASSWORD
+        ))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message")
+                        .value(Messages.MAIL_DELIVERY_UNAVAILABLE));
+
+        assertFalse(userRepository.existsByEmail(email));
+        assertFalse(userRepository.existsByUsername(username));
+
+        reset(verificationMailService);
+
+        register();
+
+        assertTrue(userRepository.existsByEmail(email));
+    }
+
+    @Test
+    @DisplayName("Смена почты аннулирует JWT и токен восстановления")
+    void changeEmail_revokesExistingTokens() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(PASSWORD);
+
+        String resetToken = requestPasswordReset();
+
+        EmailVerificationToken previousToken = findToken();
+
+        previousToken.setCreatedAt(
+                LocalDateTime.now().minusMinutes(2)
+        );
+
+        tokenRepository.saveAndFlush(previousToken);
+
+        clearInvocations(verificationMailService);
+
+        postRequest(
+                "/me/email-change/request",
+                Map.of(
+                        "newEmail", newEmail,
+                        "currentPassword", PASSWORD
+                ),
+                jwt
+        )
+                .andExpect(status().isNoContent());
+
+        assertEquals(email, findUser().getEmail());
+
+        ArgumentCaptor<String> codeCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService).sendVerificationCode(
+                eq(newEmail),
+                codeCaptor.capture(),
+                any(LocalDateTime.class)
+        );
+
+        postRequest(
+                "/me/email-change/confirm",
+                Map.of(
+                        "newEmail", newEmail,
+                        "code", codeCaptor.getValue()
+                ),
+                jwt
+        )
+                .andExpect(status().isNoContent());
+
+        assertFalse(userRepository.existsByEmail(email));
+        assertTrue(userRepository.existsByEmail(newEmail));
+
+        profile(jwt)
+                .andExpect(status().isUnauthorized());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", NEW_PASSWORD
+        ))
+                .andExpect(status().isBadRequest());
+
+        String newJwt = loginAndGetToken(PASSWORD);
+
+        profile(newJwt)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(newEmail))
+                .andExpect(jsonPath("$.emailVerified").value(true));
+    }
+
+    @Test
+    @DisplayName("Восстановление пароля аннулирует старый JWT и токен сброса")
+    void passwordReset_revokesExistingTokens() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(PASSWORD);
+
+        String resetToken = requestPasswordReset();
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", NEW_PASSWORD
+        ))
+                .andExpect(status().isNoContent());
+
+        profile(jwt)
+                .andExpect(status().isUnauthorized());
+
+        login(PASSWORD)
+                .andExpect(status().isUnauthorized());
+
+        String newJwt = loginAndGetToken(NEW_PASSWORD);
+
+        profile(newJwt)
+                .andExpect(status().isOk());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", "anotherPassword123"
+        ))
+                .andExpect(status().isBadRequest());
+    }
+
+    private String register() throws Exception {
+        postRequest("/register", Map.of(
+                "email", email,
+                "username", username,
+                "password", PASSWORD
+        ))
+                .andExpect(status().is2xxSuccessful())
+                .andExpect(jsonPath("$.emailVerified").value(false));
+
+        ArgumentCaptor<String> codeCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService).sendVerificationCode(
+                eq(email),
+                codeCaptor.capture(),
+                any(LocalDateTime.class)
+        );
+
+        return codeCaptor.getValue();
+    }
+
+    private ResultActions confirm(String code) throws Exception {
+        return postRequest("/email-verification/confirm", Map.of(
+                "email", email,
+                "code", code,
+                "password", PASSWORD
+        ));
+    }
+
+    private ResultActions login(String password) throws Exception {
+        return postRequest("/login", Map.of(
+                "username", username,
+                "password", password
+        ));
+    }
+
+    private String loginAndGetToken(String password) throws Exception {
+        String response = login(password)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response)
+                .get("token")
+                .asText();
+    }
+
+    private String requestPasswordReset() throws Exception {
+        postRequest("/password-reset/request", Map.of(
+                "email", email
+        ))
+                .andExpect(status().isNoContent());
+
+        ArgumentCaptor<String> tokenCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(passwordResetMailService).sendPasswordResetToken(
+                any(User.class),
+                tokenCaptor.capture(),
+                any(LocalDateTime.class)
+        );
+
+        return tokenCaptor.getValue();
+    }
+
+    private ResultActions profile(String jwt) throws Exception {
+        return mockMvc.perform(
+                get("/api/auth/me")
+                        .servletPath("/api/auth/me")
+                        .header("Authorization", "Bearer " + jwt)
+        );
+    }
+
+    private ResultActions postRequest(
+            String path,
+            Map<String, String> body
+    ) throws Exception {
+        return postRequest(path, body, null);
+    }
+
+    private ResultActions postRequest(
+            String path,
+            Map<String, String> body,
+            String jwt
+    ) throws Exception {
+        String endpoint = "/api/auth" + path;
+
+        MockHttpServletRequestBuilder request = post(endpoint)
+                .servletPath(endpoint)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body))
+                .with(httpRequest -> {
+                    httpRequest.setRemoteAddr(clientAddress);
+                    return httpRequest;
+                });
+
+        if (jwt != null) {
+            request.header("Authorization", "Bearer " + jwt);
+        }
+
+        return mockMvc.perform(request);
+    }
+
+    private User findUser() {
+        return userRepository.findByEmail(email).orElseThrow();
+    }
+
+    private EmailVerificationToken findToken() {
+        return tokenRepository.findByUserId(findUser().getId())
+                .orElseThrow();
+    }
+}
