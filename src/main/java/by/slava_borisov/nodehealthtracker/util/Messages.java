@@ -589,4 +589,27 @@ public final class Messages {
 
             Node Health Tracker
             """;
+
+    public static final String EMAIL_VERIFICATION_SUBJECT =
+            "Node Health Tracker: подтверждение электронной почты";
+
+    public static final String EMAIL_VERIFICATION_BODY = """
+            Подтверждение электронной почты
+
+            Ваш код подтверждения:
+
+            %s
+
+            Код действует до: %s
+
+            Никому не сообщайте этот код.
+
+            Если вы не запрашивали подтверждение электронной почты,
+            проигнорируйте это письмо.
+
+            Это автоматическое уведомление Node Health Tracker.
+            """;
+
+    public static final String EMAIL_VERIFICATION_CODE_INVALID =
+            "Код подтверждения недействителен, просрочен или исчерпано количество попыток";
 }

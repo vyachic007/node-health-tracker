@@ -53,6 +53,11 @@ app:
   password-reset:
     log-token: ${PASSWORD_RESET_LOG_TOKEN:false}
 
+  email-verification:
+    expiration-minutes: ${EMAIL_VERIFICATION_EXPIRATION_MINUTES:10}
+    resend-interval-seconds: ${EMAIL_VERIFICATION_RESEND_INTERVAL_SECONDS:60}
+    max-attempts: ${EMAIL_VERIFICATION_MAX_ATTEMPTS:5}
+
   telegram:
     api-url: ${TELEGRAM_API_URL:https://api.telegram.org}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
