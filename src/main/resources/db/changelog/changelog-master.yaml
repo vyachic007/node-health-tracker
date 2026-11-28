@@ -66,3 +66,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/changeset/v1.4.0/021_create_email_verification_tokens_table.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/changeset/v1.4.0/022_normalize_existing_user_emails.sql
+      relativeToChangelogFile: false

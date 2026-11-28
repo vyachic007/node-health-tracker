@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Slf4j
 @Component
@@ -40,7 +41,7 @@ public class AdminInitializer implements CommandLineRunner {
         }
 
         String username = adminProperties.username().trim();
-        String email = adminProperties.email().trim();
+        String email = adminProperties.email().trim().toLowerCase(Locale.ROOT);
 
         if (userRepository.existsByUsername(username)) {
             log.warn("Пользователь с username={} уже существует. Первый администратор не создан.", username);
@@ -57,6 +58,7 @@ public class AdminInitializer implements CommandLineRunner {
         User admin = new User();
         admin.setUsername(username);
         admin.setEmail(email);
+        admin.setEmailVerified(false);
         admin.setPasswordHash(passwordEncoder.encode(adminProperties.password()));
         admin.setStatus(UserStatus.ACTIVE);
         admin.setRole(RoleName.ROLE_ADMIN);

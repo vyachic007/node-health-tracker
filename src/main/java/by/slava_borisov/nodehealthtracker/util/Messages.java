@@ -612,4 +612,16 @@ public final class Messages {
 
     public static final String EMAIL_VERIFICATION_CODE_INVALID =
             "Код подтверждения недействителен, просрочен или исчерпано количество попыток";
+
+    public static final String EMAIL_NOT_VERIFIED =
+            "Электронная почта не подтверждена";
+
+    public static final String EMAIL_CHANGE_REQUIRES_VERIFICATION =
+            "Для изменения электронной почты необходимо подтвердить новый адрес";
+
+    public static final String EMAIL_CHANGE_SAME_ADDRESS =
+            "Новый адрес электронной почты должен отличаться от текущего";
+
+    public static final String EMAIL_VERIFICATION_RESEND_TOO_SOON =
+            "Повторный запрос кода подтверждения пока недоступен";
 }

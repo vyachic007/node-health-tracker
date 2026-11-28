@@ -1,13 +1,20 @@
 package by.slava_borisov.nodehealthtracker.service.impl;
 
 import by.slava_borisov.nodehealthtracker.config.EmailVerificationProperties;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeConfirmRequest;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.EmailVerificationConfirmRequest;
+import by.slava_borisov.nodehealthtracker.exception.AccessDeniedException;
+import by.slava_borisov.nodehealthtracker.exception.InvalidCredentialsException;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
+import by.slava_borisov.nodehealthtracker.exception.UserAlreadyExistsException;
 import by.slava_borisov.nodehealthtracker.model.entity.EmailVerificationToken;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
 import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
+import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
+import by.slava_borisov.nodehealthtracker.service.CurrentUserService;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationMailService;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationService;
 import by.slava_borisov.nodehealthtracker.util.Messages;
@@ -35,6 +42,8 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final EmailVerificationMailService emailVerificationMailService;
     private final EmailVerificationProperties emailVerificationProperties;
     private final PasswordEncoder passwordEncoder;
+    private final CurrentUserService currentUserService;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
 
     @Override
     @Transactional
@@ -63,21 +72,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        validateToken(token, user, now);
-
-        if (!passwordEncoder.matches(request.code(), token.getCodeHash())) {
-            token.setFailedAttempts(token.getFailedAttempts() + 1);
-
-            emailVerificationTokenRepository.save(token);
-
-            log.warn(
-                    "Неверный код подтверждения электронной почты: userId={}, failedAttempts={}",
-                    user.getId(),
-                    token.getFailedAttempts()
-            );
-
-            throw invalidCodeException();
-        }
+        verifyCode(token, user, normalizedEmail, request.code(), now);
 
         user.setEmailVerified(true);
         user.setUpdatedAt(now);
@@ -95,11 +90,133 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         );
     }
 
+    @Override
+    @Transactional
+    public void requestEmailChange(EmailChangeRequest request) {
+        User user = getCurrentUserForUpdate();
+
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new InvalidCredentialsException(Messages.CURRENT_PASSWORD_INVALID);
+        }
+
+        String newEmail = normalizeEmail(request.newEmail());
+
+        validateNewEmail(user, newEmail);
+
+        if (!issueVerificationCode(user, newEmail)) {
+            throw new InvalidOperationException(Messages.EMAIL_VERIFICATION_RESEND_TOO_SOON);
+        }
+
+        log.info(
+                "Запрошено изменение электронной почты: userId={}, newEmail={}",
+                user.getId(),
+                newEmail
+        );
+    }
+
+    @Override
+    @Transactional(noRollbackFor = InvalidOperationException.class)
+    public void confirmEmailChange(EmailChangeConfirmRequest request) {
+        User user = getCurrentUserForUpdate();
+
+        String newEmail = normalizeEmail(request.newEmail());
+
+        validateNewEmail(user, newEmail);
+
+        EmailVerificationToken token = emailVerificationTokenRepository
+                .findByUserId(user.getId())
+                .orElseThrow(this::invalidCodeException);
+
+        LocalDateTime now = LocalDateTime.now();
+
+        if (token.getCreatedAt().isBefore(user.getCredentialsChangedAt())) {
+            throw invalidCodeException();
+        }
+
+        verifyCode(token, user, newEmail, request.code(), now);
+
+        user.setEmail(newEmail);
+        user.setEmailVerified(true);
+        user.setUpdatedAt(now);
+        user.setCredentialsChangedAt(now);
+
+        token.setUsedAt(now);
+
+        userRepository.saveAndFlush(user);
+        emailVerificationTokenRepository.save(token);
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
+
+        log.info(
+                "Электронная почта успешно изменена: userId={}, email={}",
+                user.getId(),
+                newEmail
+        );
+    }
+
+    private User getCurrentUserForUpdate() {
+        User principal = currentUserService.getCurrentUser();
+
+        User user = userRepository.findByIdForUpdate(principal.getId())
+                .orElseThrow(() -> new AccessDeniedException(Messages.ACCESS_DENIED));
+
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            throw new AccessDeniedException(Messages.USER_BLOCKED);
+        }
+
+        if (!user.isEmailVerified()) {
+            throw new AccessDeniedException(Messages.EMAIL_NOT_VERIFIED);
+        }
+
+        if (!user.getCredentialsChangedAt().equals(principal.getCredentialsChangedAt())) {
+            throw new AccessDeniedException(Messages.JWT_TOKEN_REVOKED);
+        }
+
+        return user;
+    }
+
+    private void validateNewEmail(User user, String newEmail) {
+        if (normalizeEmail(user.getEmail()).equals(newEmail)) {
+            throw new InvalidOperationException(Messages.EMAIL_CHANGE_SAME_ADDRESS);
+        }
+
+        if (userRepository.existsByEmail(newEmail)) {
+            throw new UserAlreadyExistsException(Messages.USER_EMAIL_ALREADY_EXISTS);
+        }
+    }
+
+    private void verifyCode(
+            EmailVerificationToken token,
+            User user,
+            String email,
+            String code,
+            LocalDateTime now
+    ) {
+        validateToken(token, email, now);
+
+        if (!passwordEncoder.matches(code, token.getCodeHash())) {
+            token.setFailedAttempts(token.getFailedAttempts() + 1);
+
+            emailVerificationTokenRepository.save(token);
+
+            log.warn(
+                    "Неверный код подтверждения электронной почты: userId={}, failedAttempts={}",
+                    user.getId(),
+                    token.getFailedAttempts()
+            );
+
+            throw invalidCodeException();
+        }
+    }
+
     private void issueVerificationCode(User user) {
         if (user.getStatus() == UserStatus.BLOCKED || user.isEmailVerified()) {
             return;
         }
 
+        issueVerificationCode(user, user.getEmail());
+    }
+
+    private boolean issueVerificationCode(User user, String email) {
         LocalDateTime now = LocalDateTime.now();
 
         EmailVerificationToken token = emailVerificationTokenRepository
@@ -116,13 +233,13 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                     user.getId()
             );
 
-            return;
+            return false;
         }
 
         String code = generateCode();
 
         token.setUser(user);
-        token.setEmail(user.getEmail());
+        token.setEmail(email);
         token.setCodeHash(passwordEncoder.encode(code));
         token.setFailedAttempts(0);
         token.setCreatedAt(now);
@@ -135,7 +252,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 emailVerificationTokenRepository.save(token);
 
         emailVerificationMailService.sendVerificationCode(
-                user.getEmail(),
+                email,
                 code,
                 savedToken.getExpiresAt()
         );
@@ -145,17 +262,19 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 user.getId(),
                 savedToken.getExpiresAt()
         );
+
+        return true;
     }
 
     private void validateToken(
             EmailVerificationToken token,
-            User user,
+            String email,
             LocalDateTime now
     ) {
         if (token.getUsedAt() != null
                 || !token.getExpiresAt().isAfter(now)
                 || token.getFailedAttempts() >= emailVerificationProperties.getMaxAttempts()
-                || !token.getEmail().equals(user.getEmail())) {
+                || !token.getEmail().equals(email)) {
 
             throw invalidCodeException();
         }

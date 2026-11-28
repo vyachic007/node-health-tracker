@@ -40,7 +40,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String requestPath = request.getServletPath();
 
-        return isPublicEndpoint(requestPath);
+        return SecurityEndpoints.isPublic(requestPath);
     }
 
     @Override
@@ -74,7 +74,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         return;
                     }
 
-                    if (isTokenIssuedBeforeCredentialsChange(token, user)) {
+                    if (!user.isEmailVerified()) {
+                        writeForbiddenResponse(
+                                response,
+                                request.getRequestURI(),
+                                Messages.EMAIL_NOT_VERIFIED
+                        );
+                        return;
+                    }
+
+                    if (jwtService.isTokenRevoked(token, user)) {
                         writeUnauthorizedResponse(
                                 response,
                                 request.getRequestURI(),
@@ -108,21 +117,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     Messages.JWT_TOKEN_INVALID
             );
         }
-    }
-
-    private boolean isPublicEndpoint(String requestPath) {
-        return requestPath.equals("/api/auth/register")
-                || requestPath.equals("/api/auth/login")
-                || requestPath.equals("/api/auth/password-reset/request")
-                || requestPath.equals("/api/auth/password-reset/confirm")
-                || requestPath.equals("/api/telegram/webhook")
-                || requestPath.equals("/api/vk/webhook");
-    }
-
-    private boolean isTokenIssuedBeforeCredentialsChange(String token, User user) {
-        LocalDateTime tokenIssuedAt = jwtService.extractIssuedAt(token);
-
-        return tokenIssuedAt.isBefore(user.getCredentialsChangedAt());
     }
 
     private void writeUnauthorizedResponse(

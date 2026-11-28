@@ -32,6 +32,7 @@ class JwtServiceImplTest {
         ReflectionTestUtils.setField(jwtService, "jwtExpirationMs", 3600000L);
 
         testUser = new User();
+        testUser.setCredentialsChangedAt(LocalDateTime.now());
         testUser.setId(42L);
         testUser.setUsername("testuser");
         testUser.setEmail("test@example.com");
@@ -47,9 +48,7 @@ class JwtServiceImplTest {
         assertEquals("testuser", jwtService.extractUsername(token));
         assertEquals(42L, jwtService.extractUserId(token));
 
-        LocalDateTime issuedAt = jwtService.extractIssuedAt(token);
-        assertNotNull(issuedAt);
-        assertTrue(issuedAt.isBefore(LocalDateTime.now().plusMinutes(1)));
+        assertFalse(jwtService.isTokenRevoked(token, testUser));
     }
 
     @Test
@@ -98,5 +97,23 @@ class JwtServiceImplTest {
                 JwtException.class,
                 () -> jwtService.extractUsername(invalidToken)
         );
+    }
+
+    @Test
+    @DisplayName("JWT аннулируется после изменения учётных данных")
+    void isTokenRevoked_credentialsChanged_returnsTrue() {
+        String oldToken = jwtService.generateToken(testUser);
+
+        assertFalse(jwtService.isTokenRevoked(oldToken, testUser));
+
+        testUser.setCredentialsChangedAt(
+                testUser.getCredentialsChangedAt().plusNanos(1000)
+        );
+
+        assertTrue(jwtService.isTokenRevoked(oldToken, testUser));
+
+        String newToken = jwtService.generateToken(testUser);
+
+        assertFalse(jwtService.isTokenRevoked(newToken, testUser));
     }
 }

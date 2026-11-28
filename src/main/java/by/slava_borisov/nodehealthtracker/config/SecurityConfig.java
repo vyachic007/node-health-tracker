@@ -3,6 +3,7 @@ package by.slava_borisov.nodehealthtracker.config;
 import by.slava_borisov.nodehealthtracker.security.JwtAccessDeniedHandler;
 import by.slava_borisov.nodehealthtracker.security.JwtAuthenticationEntryPoint;
 import by.slava_borisov.nodehealthtracker.security.JwtAuthenticationFilter;
+import by.slava_borisov.nodehealthtracker.security.SecurityEndpoints;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,20 +21,6 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
-
-    private static final String[] PUBLIC_ENDPOINTS = {
-            "/api/auth/register",
-            "/api/auth/login",
-            "/api/auth/password-reset/request",
-            "/api/auth/password-reset/confirm",
-            "/api/telegram/webhook",
-            "/api/vk/webhook",
-
-            "/v3/api-docs",
-            "/v3/api-docs/**",
-            "/swagger-ui.html",
-            "/swagger-ui/**"
-    };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
@@ -56,7 +43,13 @@ public class SecurityConfig {
                         .accessDeniedHandler(jwtAccessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        .requestMatchers(SecurityEndpoints.publicPaths()).permitAll()
+                        .requestMatchers(
+                                "/v3/api-docs",
+                                "/v3/api-docs/**",
+                                "/swagger-ui.html",
+                                "/swagger-ui/**"
+                        ).permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(

@@ -10,8 +10,6 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Date;
 
 @Service
@@ -33,6 +31,7 @@ public class JwtServiceImpl implements JwtService {
                 .claim("userId", user.getId())
                 .claim("email", user.getEmail())
                 .claim("role", user.getRole().name())
+                .claim("credentialsVersion", user.getCredentialsChangedAt().toString())
                 .issuedAt(issuedAt)
                 .expiration(expirationAt)
                 .signWith(getSigningKey())
@@ -46,14 +45,11 @@ public class JwtServiceImpl implements JwtService {
     }
 
     @Override
-    public LocalDateTime extractIssuedAt(String token) {
-        Date issuedAt = extractAllClaims(token)
-                .getIssuedAt();
+    public boolean isTokenRevoked(String token, User user) {
+        String credentialsVersion = extractAllClaims(token)
+                .get("credentialsVersion", String.class);
 
-        return LocalDateTime.ofInstant(
-                issuedAt.toInstant(),
-                ZoneId.systemDefault()
-        );
+        return !user.getCredentialsChangedAt().toString().equals(credentialsVersion);
     }
 
     @Override

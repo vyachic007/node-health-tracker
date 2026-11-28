@@ -2,7 +2,6 @@ package by.slava_borisov.nodehealthtracker.service;
 
 import by.slava_borisov.nodehealthtracker.model.entity.User;
 
-import java.time.LocalDateTime;
 
 public interface JwtService {
 
@@ -10,7 +9,7 @@ public interface JwtService {
 
     String extractUsername(String token);
 
-    LocalDateTime extractIssuedAt(String token);
+    boolean isTokenRevoked(String token, User user);
 
     boolean isTokenValid(String token, User user);
 

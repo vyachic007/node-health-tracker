@@ -23,6 +23,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
@@ -42,14 +43,14 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional
     public void requestPasswordReset(PasswordResetRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
 
         log.info(
                 "Запрошено восстановление пароля: email={}",
                 normalizedEmail
         );
 
-        userRepository.findByEmail(normalizedEmail)
+        userRepository.findByEmailForUpdate(normalizedEmail)
                 .ifPresentOrElse(
                         this::createPasswordResetToken,
                         () -> log.warn(
@@ -64,6 +65,18 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     public void confirmPasswordReset(PasswordResetConfirmRequest request) {
         String tokenHash = hashToken(request.token());
 
+        Long userId = passwordResetTokenRepository.findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> {
+                    log.warn("Попытка восстановления пароля с несуществующим tokenHash");
+
+                    return new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_INVALID);
+                });
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() ->
+                        new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_INVALID)
+                );
+
         PasswordResetToken passwordResetToken = passwordResetTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> {
                     log.warn("Попытка восстановления пароля с несуществующим tokenHash");
@@ -71,8 +84,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 });
 
         validatePasswordResetToken(passwordResetToken);
-
-        User user = passwordResetToken.getUser();
 
         if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
             log.warn(
@@ -91,10 +102,8 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         user.setPasswordChangedAt(now);
         user.setCredentialsChangedAt(now);
 
-        passwordResetToken.setUsedAt(now);
-
         userRepository.save(user);
-        passwordResetTokenRepository.save(passwordResetToken);
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
         log.info(
                 "Пароль успешно восстановлен: userId={}, username={}",
@@ -114,10 +123,16 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             return;
         }
 
+        if (!user.isEmailVerified()) {
+            return;
+        }
+
         String rawToken = UUID.randomUUID().toString();
         String tokenHash = hashToken(rawToken);
 
         LocalDateTime now = LocalDateTime.now();
+
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
         PasswordResetToken passwordResetToken = new PasswordResetToken();
         passwordResetToken.setUser(user);
@@ -164,7 +179,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             throw new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_ALREADY_USED);
         }
 
-        if (passwordResetToken.getExpiresAt().isBefore(now)) {
+        if (!passwordResetToken.getExpiresAt().isAfter(now)) {
             log.warn(
                     "Попытка использовать просроченный токен восстановления: tokenId={}, userId={}, expiresAt={}",
                     passwordResetToken.getId(),
@@ -183,6 +198,10 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             );
 
             throw new InvalidOperationException(Messages.USER_BLOCKED);
+        }
+
+        if (!passwordResetToken.getUser().isEmailVerified()) {
+            throw new InvalidOperationException(Messages.EMAIL_NOT_VERIFIED);
         }
     }
 
