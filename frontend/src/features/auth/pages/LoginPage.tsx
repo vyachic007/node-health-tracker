@@ -15,14 +15,15 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '../store/AuthContext';
+import { getAuthErrorMessage, isEmailNotVerifiedError } from '../api/authErrors';
 
 export function LoginPage() {
     const navigate = useNavigate();
     const { enqueueSnackbar } = useSnackbar();
     const { login } = useAuth();
 
-    const [username, setUsername] = useState('demo_user');
-    const [password, setPassword] = useState('12345678');
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -38,8 +39,13 @@ export function LoginPage() {
 
             enqueueSnackbar('Вход выполнен успешно', { variant: 'success' });
             navigate('/dashboard', { replace: true });
-        } catch {
-            setError('Не удалось войти. Проверьте логин и пароль.');
+        } catch (error) {
+            if (isEmailNotVerifiedError(error)) {
+                navigate('/email-verification');
+                return;
+            }
+
+            setError(getAuthErrorMessage(error, 'Не удалось войти в систему.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -102,6 +108,7 @@ export function LoginPage() {
                             <Stack spacing={2.5}>
                                 <TextField
                                     label="Логин"
+                                    autoComplete="username"
                                     value={username}
                                     onChange={(event) => setUsername(event.target.value)}
                                     fullWidth
@@ -110,6 +117,7 @@ export function LoginPage() {
 
                                 <TextField
                                     label="Пароль"
+                                    autoComplete="current-password"
                                     type="password"
                                     value={password}
                                     onChange={(event) => setPassword(event.target.value)}

@@ -26,6 +26,7 @@ export interface LoginResponse {
 export interface CurrentUser {
     id: number;
     email: string;
+    emailVerified: boolean;
     username: string;
     status: UserStatus;
     role: UserRole;
@@ -34,5 +35,15 @@ export interface CurrentUser {
 }
 
 export interface PasswordResetRequest {
+    email: string;
+}
+
+export interface EmailVerificationConfirmRequest {
+    email: string;
+    code: string;
+    password: string;
+}
+
+export interface EmailVerificationResendRequest {
     email: string;
 }

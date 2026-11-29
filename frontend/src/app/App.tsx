@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { JSX } from 'react';
 import { AppProviders } from './providers/AppProviders';
 import { LoginPage } from '../features/auth/pages/LoginPage';
+import { EmailVerificationPage } from '../features/auth/pages/EmailVerificationPage';
 import { PasswordResetPage } from '../features/auth/pages/PasswordResetPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
 import { useAuth } from '../features/auth/store/AuthContext';
@@ -58,6 +59,7 @@ function AppRoutes() {
             <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
+                <Route path="/email-verification" element={<EmailVerificationPage />} />
                 <Route path="/password-reset" element={<PasswordResetPage />} />
 
                 <Route
