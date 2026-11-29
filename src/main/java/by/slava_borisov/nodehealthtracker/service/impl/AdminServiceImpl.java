@@ -15,9 +15,11 @@ import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.ServiceStatus;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
 import by.slava_borisov.nodehealthtracker.repository.CheckResultRepository;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.IncidentRepository;
 import by.slava_borisov.nodehealthtracker.repository.NetworkNodeRepository;
 import by.slava_borisov.nodehealthtracker.repository.NetworkServiceRepository;
+import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.AdminService;
 import by.slava_borisov.nodehealthtracker.service.AuditLogService;
@@ -48,6 +50,8 @@ public class AdminServiceImpl implements AdminService {
     private final IncidentRepository incidentRepository;
     private final CheckResultRepository checkResultRepository;
     private final AuditLogService auditLogService;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
+    private final EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -175,7 +179,7 @@ public class AdminServiceImpl implements AdminService {
                 request.status()
         );
 
-        User user = findUserById(userId);
+        User user = findUserByIdForUpdate(userId);
 
         if (currentUser.getId().equals(user.getId()) && request.status() == UserStatus.BLOCKED) {
             log.warn(
@@ -189,8 +193,14 @@ public class AdminServiceImpl implements AdminService {
 
         UserStatus previousStatus = user.getStatus();
 
+        LocalDateTime now = LocalDateTime.now();
+
         user.setStatus(request.status());
-        user.setUpdatedAt(LocalDateTime.now());
+        user.setUpdatedAt(now);
+
+        if (previousStatus != request.status()) {
+            invalidateUserTokens(user, now);
+        }
 
         User savedUser = userRepository.save(user);
 
@@ -221,7 +231,7 @@ public class AdminServiceImpl implements AdminService {
                 request.role()
         );
 
-        User user = findUserById(userId);
+        User user = findUserByIdForUpdate(userId);
 
         if (currentUser.getId().equals(user.getId())) {
             log.warn(
@@ -235,8 +245,15 @@ public class AdminServiceImpl implements AdminService {
 
         RoleName previousRole = user.getRole();
 
+        LocalDateTime now = LocalDateTime.now();
+
         user.setRole(request.role());
-        user.setUpdatedAt(LocalDateTime.now());
+        user.setUpdatedAt(now);
+
+        if (previousRole != request.role()) {
+            user.setRegistrationPending(false);
+            invalidateUserTokens(user, now);
+        }
 
         User savedUser = userRepository.save(user);
 
@@ -271,7 +288,7 @@ public class AdminServiceImpl implements AdminService {
                 userId
         );
 
-        User user = findUserById(userId);
+        User user = findUserByIdForUpdate(userId);
 
         if (currentUser.getId().equals(user.getId())) {
             log.warn(
@@ -283,8 +300,12 @@ public class AdminServiceImpl implements AdminService {
             throw new InvalidOperationException(Messages.ADMIN_CANNOT_DELETE_SELF);
         }
 
+        LocalDateTime now = LocalDateTime.now();
+
         user.setStatus(UserStatus.BLOCKED);
-        user.setUpdatedAt(LocalDateTime.now());
+        user.setUpdatedAt(now);
+
+        invalidateUserTokens(user, now);
 
         User savedUser = userRepository.save(user);
 
@@ -422,6 +443,21 @@ public class AdminServiceImpl implements AdminService {
                     savedUser.getUsername()
             );
         }
+    }
+
+    private void invalidateUserTokens(User user, LocalDateTime now) {
+        user.setCredentialsChangedAt(now);
+
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
+
+        emailVerificationTokenRepository.findByUserId(user.getId())
+                .filter(token -> token.getUsedAt() == null)
+                .ifPresent(token -> token.setUsedAt(now));
+    }
+
+    private User findUserByIdForUpdate(Long userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(Messages.USER_NOT_FOUND));
     }
 
     private User findUserById(Long userId) {

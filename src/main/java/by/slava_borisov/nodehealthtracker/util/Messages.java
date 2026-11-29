@@ -481,11 +481,11 @@ public final class Messages {
 
             Пользователь: %s
 
-            Для восстановления пароля используйте следующий token:
+            Для восстановления пароля используйте следующий одноразовый токен:
 
             %s
 
-            Token действует до: %s
+            Токен действует до: %s
 
             Если вы не запрашивали восстановление пароля, просто проигнорируйте это письмо.
 
@@ -589,4 +589,42 @@ public final class Messages {
 
             Node Health Tracker
             """;
+
+    public static final String EMAIL_VERIFICATION_SUBJECT =
+            "Node Health Tracker: подтверждение электронной почты";
+
+    public static final String EMAIL_VERIFICATION_BODY = """
+            Подтверждение электронной почты
+
+            Ваш код подтверждения:
+
+            %s
+
+            Код действует до: %s
+
+            Никому не сообщайте этот код.
+
+            Если вы не запрашивали подтверждение электронной почты,
+            проигнорируйте это письмо.
+
+            Это автоматическое уведомление Node Health Tracker.
+            """;
+
+    public static final String EMAIL_VERIFICATION_CODE_INVALID =
+            "Неверные данные подтверждения, код просрочен или исчерпано количество попыток";
+
+    public static final String EMAIL_NOT_VERIFIED =
+            "Электронная почта не подтверждена";
+
+    public static final String EMAIL_CHANGE_REQUIRES_VERIFICATION =
+            "Для изменения электронной почты необходимо подтвердить новый адрес";
+
+    public static final String EMAIL_CHANGE_SAME_ADDRESS =
+            "Новый адрес электронной почты должен отличаться от текущего";
+
+    public static final String EMAIL_VERIFICATION_RESEND_TOO_SOON =
+            "Повторный запрос кода подтверждения пока недоступен";
+
+    public static final String MAIL_DELIVERY_UNAVAILABLE =
+            "Отправка электронной почты временно недоступна. Повторите попытку позже";
 }

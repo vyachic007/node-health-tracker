@@ -15,12 +15,11 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { authApi } from '../api/authApi';
-import { useAuth } from '../store/AuthContext';
+import { getAuthErrorMessage } from '../api/authErrors';
 
 export function RegisterPage() {
     const navigate = useNavigate();
     const { enqueueSnackbar } = useSnackbar();
-    const { login } = useAuth();
 
     const [username, setUsername] = useState('');
     const [email, setEmail] = useState('');
@@ -43,24 +42,25 @@ export function RegisterPage() {
         setIsSubmitting(true);
 
         try {
-            await authApi.register({
+            const user = await authApi.register({
                 username: trimmedUsername,
                 email: trimmedEmail,
                 password,
             });
 
-            await login({
-                username: trimmedUsername,
-                password,
-            });
-
-            enqueueSnackbar('Регистрация выполнена успешно', {
+            enqueueSnackbar('Аккаунт создан. Подтвердите электронную почту.', {
                 variant: 'success',
             });
 
-            navigate('/dashboard', { replace: true });
-        } catch {
-            setError('Не удалось зарегистрироваться. Проверьте данные или попробуйте другой логин/email.');
+            navigate('/email-verification', {
+                replace: true,
+                state: {
+                    email: user.email,
+                    codeRequested: true,
+                },
+            });
+        } catch (error) {
+            setError(getAuthErrorMessage(error, 'Не удалось зарегистрироваться.'));
         } finally {
             setIsSubmitting(false);
         }

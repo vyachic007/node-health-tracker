@@ -3,6 +3,7 @@ package by.slava_borisov.nodehealthtracker.service.impl;
 import by.slava_borisov.nodehealthtracker.config.MailProperties;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.service.PasswordResetMailService;
+import by.slava_borisov.nodehealthtracker.util.MailExpirationFormatter;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,7 +58,7 @@ public class PasswordResetMailServiceImpl implements PasswordResetMailService {
         return Messages.PASSWORD_RESET_EMAIL_BODY.formatted(
                 user.getUsername(),
                 rawToken,
-                expiresAt
+                MailExpirationFormatter.format(expiresAt)
         );
     }
 }

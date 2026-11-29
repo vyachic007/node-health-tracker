@@ -3,6 +3,10 @@ package by.slava_borisov.nodehealthtracker.controller.rest;
 import by.slava_borisov.nodehealthtracker.config.OpenApiConfig;
 import by.slava_borisov.nodehealthtracker.dto.error.ApiErrorResponse;
 import by.slava_borisov.nodehealthtracker.dto.user.AuthResponse;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeConfirmRequest;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeRequest;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailVerificationConfirmRequest;
+import by.slava_borisov.nodehealthtracker.dto.user.EmailVerificationResendRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordChangeRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
@@ -11,6 +15,7 @@ import by.slava_borisov.nodehealthtracker.dto.user.UserProfileResponse;
 import by.slava_borisov.nodehealthtracker.dto.user.UserProfileUpdateRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.UserRegistrationRequest;
 import by.slava_borisov.nodehealthtracker.service.AuthService;
+import by.slava_borisov.nodehealthtracker.service.EmailVerificationService;
 import by.slava_borisov.nodehealthtracker.service.PasswordResetService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -44,6 +49,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final PasswordResetService passwordResetService;
+    private final EmailVerificationService emailVerificationService;
 
     @Operation(
             summary = "Получить профиль текущего пользователя",
@@ -100,8 +106,8 @@ public class AuthController {
     @Operation(
             summary = "Изменить профиль текущего пользователя",
             description = """
-                    Изменяет адрес электронной почты и имя текущего авторизованного \
-                    пользователя. Новый email и username должны быть уникальными.
+                    Изменяет имя текущего авторизованного \
+                    пользователя. Изменение электронной почты требует отдельного подтверждения.
                     """
     )
     @SecurityRequirement(name = OpenApiConfig.SECURITY_SCHEME_NAME)
@@ -290,7 +296,7 @@ public class AuthController {
             summary = "Зарегистрировать пользователя",
             description = """
                     Создаёт новую учётную запись со статусом ACTIVE и ролью ROLE_USER. \
-                    Email и username должны быть уникальными.
+                    Email и username должны быть уникальными. Для входа необходимо подтвердить электронную почту.
                     """
     )
     @ApiResponses({
@@ -366,6 +372,14 @@ public class AuthController {
                                             """
                             )
                     )
+            ),
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "Отправка электронной почты временно недоступна",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
             )
     })
     @PostMapping("/register")
@@ -438,7 +452,7 @@ public class AuthController {
             ),
             @ApiResponse(
                     responseCode = "403",
-                    description = "Учётная запись пользователя заблокирована",
+                    description = "Учётная запись заблокирована или электронная почта не подтверждена",
                     content = @Content(
                             mediaType = "application/json",
                             schema = @Schema(
@@ -488,6 +502,134 @@ public class AuthController {
 
 
     @Operation(
+            summary = "Подтвердить электронную почту",
+            description = """
+                    Подтверждает электронную почту пользователя с помощью
+                    одноразового шестизначного кода и пароля аккаунта.
+                    """
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "204",
+                    description = "Электронная почта успешно подтверждена",
+                    content = @Content
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Некорректный запрос или недействительный код",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
+            )
+    })
+    @PostMapping("/email-verification/confirm")
+    public ResponseEntity<Void> confirmEmail(
+            @Valid @RequestBody EmailVerificationConfirmRequest request
+    ) {
+        emailVerificationService.confirmEmail(request);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
+            summary = "Повторно отправить код подтверждения электронной почты",
+            description = """
+                    Запрашивает новый код подтверждения электронной почты.
+                    Повторная отправка ограничена установленным интервалом.
+                    """
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "204",
+                    description = "Запрос на отправку кода обработан",
+                    content = @Content
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Некорректный адрес электронной почты",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "500",
+                    description = "Внутренняя ошибка сервера",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
+            )
+    })
+    @PostMapping("/email-verification/resend")
+    public ResponseEntity<Void> resendEmailVerificationCode(
+            @Valid @RequestBody EmailVerificationResendRequest request
+    ) {
+        emailVerificationService.sendVerificationCode(request.email());
+
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
+            summary = "Запросить изменение электронной почты",
+            description = """
+                    Проверяет текущий пароль пользователя и отправляет
+                    код подтверждения на новый адрес электронной почты.
+                    """
+    )
+    @SecurityRequirement(name = OpenApiConfig.SECURITY_SCHEME_NAME)
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Код отправлен"),
+            @ApiResponse(responseCode = "400", description = "Некорректный запрос"),
+            @ApiResponse(responseCode = "401", description = "Ошибка авторизации или неверный пароль"),
+            @ApiResponse(responseCode = "403", description = "Доступ запрещён"),
+            @ApiResponse(responseCode = "409", description = "Email уже используется"),
+            @ApiResponse(responseCode = "500", description = "Внутренняя ошибка сервера"),
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "Отправка электронной почты временно недоступна",
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponse.class)
+                    )
+            )
+    })
+    @PostMapping("/me/email-change/request")
+    public ResponseEntity<Void> requestEmailChange(
+            @Valid @RequestBody EmailChangeRequest request
+    ) {
+        emailVerificationService.requestEmailChange(request);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
+            summary = "Подтвердить изменение электронной почты",
+            description = """
+                    Проверяет код подтверждения и изменяет адрес электронной почты.
+                    Ранее выданные токены доступа и восстановления пароля аннулируются.
+                    """
+    )
+    @SecurityRequirement(name = OpenApiConfig.SECURITY_SCHEME_NAME)
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Электронная почта изменена"),
+            @ApiResponse(responseCode = "400", description = "Некорректный запрос или код"),
+            @ApiResponse(responseCode = "401", description = "Ошибка авторизации"),
+            @ApiResponse(responseCode = "403", description = "Доступ запрещён"),
+            @ApiResponse(responseCode = "409", description = "Email уже используется"),
+            @ApiResponse(responseCode = "500", description = "Внутренняя ошибка сервера")
+    })
+    @PostMapping("/me/email-change/confirm")
+    public ResponseEntity<Void> confirmEmailChange(
+            @Valid @RequestBody EmailChangeConfirmRequest request
+    ) {
+        emailVerificationService.confirmEmailChange(request);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
             summary = "Запросить восстановление пароля",
             description = """
                     Создаёт одноразовый токен восстановления пароля со сроком действия \
@@ -496,6 +638,8 @@ public class AuthController {
                     Для защиты от определения существующих учётных записей endpoint \
                     возвращает одинаковый ответ независимо от того, зарегистрирован ли \
                     указанный email. Для заблокированного пользователя токен не создаётся.
+                    Восстановление доступно подтверждённым аккаунтам и новым пользователям
+                    с незавершённой регистрацией.
                     """
     )
     @ApiResponses({
@@ -566,6 +710,8 @@ public class AuthController {
                     Устанавливает новый пароль с использованием одноразового токена. \
                     Токен должен существовать, не быть использованным и не быть просроченным. \
                     Новый пароль не должен совпадать с текущим паролем пользователя.
+                    При восстановлении аккаунта с незавершённой регистрацией
+                    электронная почта одновременно подтверждается.
                     """
     )
     @ApiResponses({

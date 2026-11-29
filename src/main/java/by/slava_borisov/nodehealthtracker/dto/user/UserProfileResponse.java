@@ -22,6 +22,12 @@ public record UserProfileResponse(
         String email,
 
         @Schema(
+                description = "Признак подтверждения электронной почты",
+                example = "true"
+        )
+        boolean emailVerified,
+
+        @Schema(
                 description = "Имя пользователя",
                 example = "network_admin"
         )

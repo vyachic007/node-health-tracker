@@ -13,6 +13,12 @@ spring:
   h2:
     console:
       enabled: false
-  task:
-    scheduling:
+app:
+  security:
+    jwt:
+      secret: jwt-integration-test-secret-key-12345678901234567890
+  email-verification:
+    code-secret: email-integration-test-secret-key-09876543210987654321
+  monitoring:
+    scheduler:
       enabled: false

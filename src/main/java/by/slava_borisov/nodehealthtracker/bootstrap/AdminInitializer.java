@@ -5,6 +5,7 @@ import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Slf4j
 @Component
@@ -25,6 +27,7 @@ public class AdminInitializer implements CommandLineRunner {
     private final AdminProperties adminProperties;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final Validator validator;
 
     @Override
     @Transactional
@@ -39,8 +42,18 @@ public class AdminInitializer implements CommandLineRunner {
             return;
         }
 
+        if (!validator.validateValue(
+                AdminProperties.class,
+                "password",
+                adminProperties.password()
+        ).isEmpty()) {
+            throw new IllegalStateException(
+                    "ADMIN_PASSWORD должен содержать не менее 8 символов и не более 72 байт UTF-8"
+            );
+        }
+
         String username = adminProperties.username().trim();
-        String email = adminProperties.email().trim();
+        String email = adminProperties.email().trim().toLowerCase(Locale.ROOT);
 
         if (userRepository.existsByUsername(username)) {
             log.warn("Пользователь с username={} уже существует. Первый администратор не создан.", username);
@@ -57,6 +70,7 @@ public class AdminInitializer implements CommandLineRunner {
         User admin = new User();
         admin.setUsername(username);
         admin.setEmail(email);
+        admin.setEmailVerified(false);
         admin.setPasswordHash(passwordEncoder.encode(adminProperties.password()));
         admin.setStatus(UserStatus.ACTIVE);
         admin.setRole(RoleName.ROLE_ADMIN);

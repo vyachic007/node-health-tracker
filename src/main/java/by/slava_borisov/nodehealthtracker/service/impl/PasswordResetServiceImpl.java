@@ -1,12 +1,13 @@
 package by.slava_borisov.nodehealthtracker.service.impl;
 
-import by.slava_borisov.nodehealthtracker.config.PasswordResetProperties;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
 import by.slava_borisov.nodehealthtracker.model.entity.PasswordResetToken;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.PasswordResetMailService;
@@ -23,12 +24,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class PasswordResetServiceImpl implements PasswordResetService {
+
+    private static final long RESET_RESEND_INTERVAL_SECONDS = 60;
 
     private static final long RESET_TOKEN_TTL_MINUTES = 30;
     private static final String TOKEN_HASH_ALGORITHM = "SHA-256";
@@ -37,19 +41,19 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetMailService passwordResetMailService;
-    private final PasswordResetProperties passwordResetProperties;
+    private final EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @Override
     @Transactional
     public void requestPasswordReset(PasswordResetRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
 
         log.info(
                 "Запрошено восстановление пароля: email={}",
                 normalizedEmail
         );
 
-        userRepository.findByEmail(normalizedEmail)
+        userRepository.findByEmailForUpdate(normalizedEmail)
                 .ifPresentOrElse(
                         this::createPasswordResetToken,
                         () -> log.warn(
@@ -64,6 +68,18 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     public void confirmPasswordReset(PasswordResetConfirmRequest request) {
         String tokenHash = hashToken(request.token());
 
+        Long userId = passwordResetTokenRepository.findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> {
+                    log.warn("Попытка восстановления пароля с несуществующим tokenHash");
+
+                    return new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_INVALID);
+                });
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() ->
+                        new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_INVALID)
+                );
+
         PasswordResetToken passwordResetToken = passwordResetTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> {
                     log.warn("Попытка восстановления пароля с несуществующим tokenHash");
@@ -71,8 +87,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 });
 
         validatePasswordResetToken(passwordResetToken);
-
-        User user = passwordResetToken.getUser();
 
         if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
             log.warn(
@@ -91,10 +105,17 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         user.setPasswordChangedAt(now);
         user.setCredentialsChangedAt(now);
 
-        passwordResetToken.setUsedAt(now);
+        if (!user.isEmailVerified()) {
+            user.setEmailVerified(true);
+            user.setRegistrationPending(false);
+
+            emailVerificationTokenRepository.findByUserId(user.getId())
+                    .filter(token -> token.getUsedAt() == null)
+                    .ifPresent(token -> token.setUsedAt(now));
+        }
 
         userRepository.save(user);
-        passwordResetTokenRepository.save(passwordResetToken);
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
         log.info(
                 "Пароль успешно восстановлен: userId={}, username={}",
@@ -114,10 +135,28 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             return;
         }
 
+        if (!canRecoverPassword(user)) {
+            return;
+        }
+
         String rawToken = UUID.randomUUID().toString();
         String tokenHash = hashToken(rawToken);
 
         LocalDateTime now = LocalDateTime.now();
+
+        if (passwordResetTokenRepository.existsByUserIdAndCreatedAtAfter(
+                user.getId(),
+                now.minusSeconds(RESET_RESEND_INTERVAL_SECONDS)
+        )) {
+            log.info(
+                    "Повторный запрос восстановления пароля ограничен: userId={}",
+                    user.getId()
+            );
+
+            return;
+        }
+
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
         PasswordResetToken passwordResetToken = new PasswordResetToken();
         passwordResetToken.setUser(user);
@@ -141,14 +180,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 rawToken,
                 savedToken.getExpiresAt()
         );
-
-        if (passwordResetProperties.isLogToken()) {
-            log.info(
-                    "DEV password reset token for username={}: {}",
-                    user.getUsername(),
-                    rawToken
-            );
-        }
     }
 
     private void validatePasswordResetToken(PasswordResetToken passwordResetToken) {
@@ -164,7 +195,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             throw new InvalidOperationException(Messages.PASSWORD_RESET_TOKEN_ALREADY_USED);
         }
 
-        if (passwordResetToken.getExpiresAt().isBefore(now)) {
+        if (!passwordResetToken.getExpiresAt().isAfter(now)) {
             log.warn(
                     "Попытка использовать просроченный токен восстановления: tokenId={}, userId={}, expiresAt={}",
                     passwordResetToken.getId(),
@@ -184,6 +215,16 @@ public class PasswordResetServiceImpl implements PasswordResetService {
 
             throw new InvalidOperationException(Messages.USER_BLOCKED);
         }
+
+        if (!canRecoverPassword(passwordResetToken.getUser())) {
+            throw new InvalidOperationException(Messages.EMAIL_NOT_VERIFIED);
+        }
+    }
+
+    private boolean canRecoverPassword(User user) {
+        return user.isEmailVerified()
+                || (user.isRegistrationPending()
+                && user.getRole() == RoleName.ROLE_USER);
     }
 
     private String hashToken(String token) {

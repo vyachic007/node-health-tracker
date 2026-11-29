@@ -1,15 +1,18 @@
 package by.slava_borisov.nodehealthtracker.service.impl;
 
-import by.slava_borisov.nodehealthtracker.config.PasswordResetProperties;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
+import by.slava_borisov.nodehealthtracker.model.entity.EmailVerificationToken;
 import by.slava_borisov.nodehealthtracker.model.entity.PasswordResetToken;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.PasswordResetMailService;
+import by.slava_borisov.nodehealthtracker.util.Messages;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,7 +49,7 @@ class PasswordResetServiceImplTest {
     private PasswordResetMailService passwordResetMailService;
 
     @Mock
-    private PasswordResetProperties passwordResetProperties;
+    private EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @InjectMocks
     private PasswordResetServiceImpl passwordResetService;
@@ -63,6 +66,7 @@ class PasswordResetServiceImplTest {
         activeUser.setEmail("test@example.com");
         activeUser.setPasswordHash("encodedOldPassword");
         activeUser.setStatus(UserStatus.ACTIVE);
+        activeUser.setEmailVerified(true);
 
         blockedUser = new User();
         blockedUser.setId(2L);
@@ -83,11 +87,15 @@ class PasswordResetServiceImplTest {
     @DisplayName("Запросить сброс пароля - успешно")
     void requestPasswordReset_success() {
         PasswordResetRequest request = new PasswordResetRequest("test@example.com");
-        when(passwordResetProperties.isLogToken()).thenReturn(false);
-        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(activeUser));
+        when(userRepository.findByEmailForUpdate("test@example.com")).thenReturn(Optional.of(activeUser));
         when(passwordResetTokenRepository.save(any(PasswordResetToken.class))).thenReturn(validToken);
 
         passwordResetService.requestPasswordReset(request);
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                eq(1L),
+                any(LocalDateTime.class)
+        );
 
         verify(passwordResetTokenRepository, times(1)).save(any(PasswordResetToken.class));
         verify(passwordResetMailService, times(1)).sendPasswordResetToken(
@@ -101,7 +109,7 @@ class PasswordResetServiceImplTest {
     @DisplayName("Запросить сброс пароля - пользователь не найден (безопасный фолбэк)")
     void requestPasswordReset_userNotFound_doesNothing() {
         PasswordResetRequest request = new PasswordResetRequest("unknown@example.com");
-        when(userRepository.findByEmail("unknown@example.com")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailForUpdate("unknown@example.com")).thenReturn(Optional.empty());
 
         passwordResetService.requestPasswordReset(request);
 
@@ -113,7 +121,7 @@ class PasswordResetServiceImplTest {
     @DisplayName("Запросить сброс пароля - пользователь заблокирован")
     void requestPasswordReset_userBlocked_doesNothing() {
         PasswordResetRequest request = new PasswordResetRequest("blocked@example.com");
-        when(userRepository.findByEmail("blocked@example.com")).thenReturn(Optional.of(blockedUser));
+        when(userRepository.findByEmailForUpdate("blocked@example.com")).thenReturn(Optional.of(blockedUser));
 
         passwordResetService.requestPasswordReset(request);
 
@@ -126,11 +134,17 @@ class PasswordResetServiceImplTest {
     void confirmPasswordReset_success() {
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("raw-token", "newPassword");
 
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(validToken));
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken.getUser().getId()));
+
+        when(userRepository.findByIdForUpdate(validToken.getUser().getId()))
+                .thenReturn(Optional.of(validToken.getUser()));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
         when(passwordEncoder.matches("newPassword", "encodedOldPassword")).thenReturn(false);
         when(passwordEncoder.encode("newPassword")).thenReturn("encodedNewPassword");
         when(userRepository.save(any(User.class))).thenReturn(activeUser);
-        when(passwordResetTokenRepository.save(any(PasswordResetToken.class))).thenReturn(validToken);
 
         passwordResetService.confirmPasswordReset(request);
 
@@ -139,21 +153,26 @@ class PasswordResetServiceImplTest {
         assertEquals("encodedNewPassword", userCaptor.getValue().getPasswordHash());
         assertNotNull(userCaptor.getValue().getPasswordChangedAt());
 
-        ArgumentCaptor<PasswordResetToken> tokenCaptor = ArgumentCaptor.forClass(PasswordResetToken.class);
-        verify(passwordResetTokenRepository, times(1)).save(tokenCaptor.capture());
-        assertNotNull(tokenCaptor.getValue().getUsedAt());
+        assertNotNull(activeUser.getCredentialsChangedAt());
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                1L,
+                activeUser.getCredentialsChangedAt()
+        );
     }
 
     @Test
     @DisplayName("Подтвердить сброс пароля - токен не найден")
     void confirmPasswordReset_tokenNotFound_throwsException() {
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("invalid-token", "newPassword");
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString())).thenReturn(Optional.empty());
 
-        assertThrows(
+        InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
                 () -> passwordResetService.confirmPasswordReset(request)
         );
+
+        assertEquals(Messages.PASSWORD_RESET_TOKEN_INVALID, exception.getMessage());
     }
 
     @Test
@@ -162,12 +181,21 @@ class PasswordResetServiceImplTest {
         validToken.setUsedAt(LocalDateTime.now().minusMinutes(10));
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("raw-token", "newPassword");
 
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(validToken));
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken.getUser().getId()));
 
-        assertThrows(
+        when(userRepository.findByIdForUpdate(validToken.getUser().getId()))
+                .thenReturn(Optional.of(validToken.getUser()));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
+
+        InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
                 () -> passwordResetService.confirmPasswordReset(request)
         );
+
+        assertEquals(Messages.PASSWORD_RESET_TOKEN_ALREADY_USED, exception.getMessage());
     }
 
     @Test
@@ -176,12 +204,21 @@ class PasswordResetServiceImplTest {
         validToken.setExpiresAt(LocalDateTime.now().minusMinutes(10));
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("raw-token", "newPassword");
 
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(validToken));
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken.getUser().getId()));
 
-        assertThrows(
+        when(userRepository.findByIdForUpdate(validToken.getUser().getId()))
+                .thenReturn(Optional.of(validToken.getUser()));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
+
+        InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
                 () -> passwordResetService.confirmPasswordReset(request)
         );
+
+        assertEquals(Messages.PASSWORD_RESET_TOKEN_EXPIRED, exception.getMessage());
     }
 
     @Test
@@ -190,12 +227,21 @@ class PasswordResetServiceImplTest {
         validToken.setUser(blockedUser);
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("raw-token", "newPassword");
 
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(validToken));
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken.getUser().getId()));
 
-        assertThrows(
+        when(userRepository.findByIdForUpdate(validToken.getUser().getId()))
+                .thenReturn(Optional.of(validToken.getUser()));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
+
+        InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
                 () -> passwordResetService.confirmPasswordReset(request)
         );
+
+        assertEquals(Messages.USER_BLOCKED, exception.getMessage());
     }
 
     @Test
@@ -203,12 +249,225 @@ class PasswordResetServiceImplTest {
     void confirmPasswordReset_samePassword_throwsException() {
         PasswordResetConfirmRequest request = new PasswordResetConfirmRequest("raw-token", "newPassword");
 
-        when(passwordResetTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(validToken));
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken.getUser().getId()));
+
+        when(userRepository.findByIdForUpdate(validToken.getUser().getId()))
+                .thenReturn(Optional.of(validToken.getUser()));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
         when(passwordEncoder.matches("newPassword", "encodedOldPassword")).thenReturn(true);
 
-        assertThrows(
+        InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
                 () -> passwordResetService.confirmPasswordReset(request)
+        );
+
+        assertEquals(Messages.NEW_PASSWORD_MUST_BE_DIFFERENT, exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("Восстановление пароля - электронная почта не подтверждена")
+    void requestPasswordReset_emailNotVerified_doesNothing() {
+        activeUser.setEmailVerified(false);
+
+        when(userRepository.findByEmailForUpdate("test@example.com"))
+                .thenReturn(Optional.of(activeUser));
+
+        passwordResetService.requestPasswordReset(
+                new PasswordResetRequest("test@example.com")
+        );
+
+        verifyNoInteractions(passwordResetTokenRepository);
+        verifyNoInteractions(passwordResetMailService);
+    }
+
+    @Test
+    @DisplayName("Восстановление пароля - повторный запрос раньше установленного интервала")
+    void requestPasswordReset_tooSoon_doesNothing() {
+        when(userRepository.findByEmailForUpdate("test@example.com"))
+                .thenReturn(Optional.of(activeUser));
+
+        when(passwordResetTokenRepository.existsByUserIdAndCreatedAtAfter(
+                eq(1L),
+                any(LocalDateTime.class)
+        )).thenReturn(true);
+
+        passwordResetService.requestPasswordReset(
+                new PasswordResetRequest("test@example.com")
+        );
+
+        verify(passwordResetTokenRepository, never()).save(any());
+        verify(passwordResetTokenRepository, never())
+                .invalidateUnusedTokens(any(), any());
+
+        verifyNoInteractions(passwordResetMailService);
+    }
+
+    @Test
+    @DisplayName("Новый неподтверждённый пользователь может запросить восстановление")
+    void requestPasswordReset_pendingRegistration_success() {
+        activeUser.setEmailVerified(false);
+        activeUser.setRegistrationPending(true);
+        activeUser.setRole(RoleName.ROLE_USER);
+
+        when(userRepository.findByEmailForUpdate("test@example.com"))
+                .thenReturn(Optional.of(activeUser));
+
+        when(passwordResetTokenRepository.save(any(PasswordResetToken.class)))
+                .thenReturn(validToken);
+
+        passwordResetService.requestPasswordReset(
+                new PasswordResetRequest("test@example.com")
+        );
+
+        verify(passwordResetMailService).sendPasswordResetToken(
+                eq(activeUser),
+                anyString(),
+                any(LocalDateTime.class)
+        );
+
+        assertFalse(activeUser.isEmailVerified());
+        assertTrue(activeUser.isRegistrationPending());
+    }
+
+    @Test
+    @DisplayName("Неподтверждённый администратор не может запросить восстановление")
+    void requestPasswordReset_pendingAdmin_doesNothing() {
+        activeUser.setEmailVerified(false);
+        activeUser.setRegistrationPending(true);
+        activeUser.setRole(RoleName.ROLE_ADMIN);
+
+        when(userRepository.findByEmailForUpdate("test@example.com"))
+                .thenReturn(Optional.of(activeUser));
+
+        passwordResetService.requestPasswordReset(
+                new PasswordResetRequest("test@example.com")
+        );
+
+        verifyNoInteractions(
+                passwordResetTokenRepository,
+                passwordResetMailService
+        );
+    }
+
+    @Test
+    @DisplayName("Заблокированная незавершённая регистрация не восстанавливается")
+    void requestPasswordReset_blockedPendingRegistration_doesNothing() {
+        blockedUser.setEmailVerified(false);
+        blockedUser.setRegistrationPending(true);
+        blockedUser.setRole(RoleName.ROLE_USER);
+
+        when(userRepository.findByEmailForUpdate("blocked@example.com"))
+                .thenReturn(Optional.of(blockedUser));
+
+        passwordResetService.requestPasswordReset(
+                new PasswordResetRequest("blocked@example.com")
+        );
+
+        verifyNoInteractions(
+                passwordResetTokenRepository,
+                passwordResetMailService
+        );
+    }
+
+    @Test
+    @DisplayName("Восстановление завершает регистрацию и аннулирует код подтверждения")
+    void confirmPasswordReset_pendingRegistration_success() {
+        activeUser.setEmailVerified(false);
+        activeUser.setRegistrationPending(true);
+        activeUser.setRole(RoleName.ROLE_USER);
+
+        EmailVerificationToken verificationToken =
+                new EmailVerificationToken();
+
+        verificationToken.setUser(activeUser);
+
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(1L));
+
+        when(userRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(activeUser));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
+
+        when(passwordEncoder.encode("newPassword"))
+                .thenReturn("encodedNewPassword");
+
+        when(emailVerificationTokenRepository.findByUserId(1L))
+                .thenReturn(Optional.of(verificationToken));
+
+        passwordResetService.confirmPasswordReset(
+                new PasswordResetConfirmRequest(
+                        "raw-token",
+                        "newPassword"
+                )
+        );
+
+        assertTrue(activeUser.isEmailVerified());
+        assertFalse(activeUser.isRegistrationPending());
+
+        assertEquals(
+                "encodedNewPassword",
+                activeUser.getPasswordHash()
+        );
+
+        assertNotNull(verificationToken.getUsedAt());
+
+        assertEquals(
+                activeUser.getCredentialsChangedAt(),
+                verificationToken.getUsedAt()
+        );
+
+        verify(userRepository).save(activeUser);
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                1L,
+                activeUser.getCredentialsChangedAt()
+        );
+    }
+
+    @Test
+    @DisplayName("Старый неподтверждённый аккаунт не восстанавливается даже при наличии токена")
+    void confirmPasswordReset_legacyUnverifiedAccount_rejected() {
+        activeUser.setEmailVerified(false);
+        activeUser.setRegistrationPending(false);
+        activeUser.setRole(RoleName.ROLE_USER);
+
+        when(passwordResetTokenRepository.findUserIdByTokenHash(anyString()))
+                .thenReturn(Optional.of(1L));
+
+        when(userRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(activeUser));
+
+        when(passwordResetTokenRepository.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(validToken));
+
+        InvalidOperationException exception = assertThrows(
+                InvalidOperationException.class,
+                () -> passwordResetService.confirmPasswordReset(
+                        new PasswordResetConfirmRequest(
+                                "raw-token",
+                                "newPassword"
+                        )
+                )
+        );
+
+        assertEquals(
+                Messages.EMAIL_NOT_VERIFIED,
+                exception.getMessage()
+        );
+
+        assertFalse(activeUser.isEmailVerified());
+        assertEquals("encodedOldPassword", activeUser.getPasswordHash());
+
+        verify(userRepository, never()).save(any());
+
+        verifyNoInteractions(
+                passwordEncoder,
+                emailVerificationTokenRepository
         );
     }
 }

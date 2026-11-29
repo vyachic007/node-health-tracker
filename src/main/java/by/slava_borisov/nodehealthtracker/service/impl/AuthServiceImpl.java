@@ -13,9 +13,11 @@ import by.slava_borisov.nodehealthtracker.exception.UserAlreadyExistsException;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
+import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.AuthService;
 import by.slava_borisov.nodehealthtracker.service.CurrentUserService;
+import by.slava_borisov.nodehealthtracker.service.EmailVerificationService;
 import by.slava_borisov.nodehealthtracker.service.JwtService;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -37,21 +40,25 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final CurrentUserService currentUserService;
+    private final EmailVerificationService emailVerificationService;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
 
     @Override
     @Transactional
     public UserProfileResponse register(UserRegistrationRequest request) {
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+
         log.info(
                 "Попытка регистрации пользователя: username={}, email={}",
                 request.username(),
-                request.email()
+                normalizedEmail
         );
 
-        if (userRepository.existsByEmail(request.email())) {
+        if (userRepository.existsByEmail(normalizedEmail)) {
             log.warn(
                     "Регистрация отклонена: email уже используется, username={}, email={}",
                     request.username(),
-                    request.email()
+                    normalizedEmail
             );
 
             throw new UserAlreadyExistsException(Messages.USER_EMAIL_ALREADY_EXISTS);
@@ -61,7 +68,7 @@ public class AuthServiceImpl implements AuthService {
             log.warn(
                     "Регистрация отклонена: username уже используется, username={}, email={}",
                     request.username(),
-                    request.email()
+                    normalizedEmail
             );
 
             throw new UserAlreadyExistsException(Messages.USERNAME_ALREADY_EXISTS);
@@ -70,7 +77,9 @@ public class AuthServiceImpl implements AuthService {
         LocalDateTime now = LocalDateTime.now();
 
         User user = new User();
-        user.setEmail(request.email());
+        user.setEmail(normalizedEmail);
+        user.setEmailVerified(false);
+        user.setRegistrationPending(true);
         user.setUsername(request.username());
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setStatus(UserStatus.ACTIVE);
@@ -81,6 +90,8 @@ public class AuthServiceImpl implements AuthService {
         user.setCredentialsChangedAt(now);
 
         User savedUser = userRepository.save(user);
+
+        emailVerificationService.sendVerificationCode(savedUser.getEmail());
 
         log.info(
                 "Пользователь успешно зарегистрирован: userId={}, username={}, email={}, role={}, status={}",
@@ -132,6 +143,16 @@ public class AuthServiceImpl implements AuthService {
             throw new AccessDeniedException(Messages.USER_BLOCKED);
         }
 
+        if (!user.isEmailVerified()) {
+            log.warn(
+                    "Вход отклонён: электронная почта не подтверждена, userId={}, username={}",
+                    user.getId(),
+                    user.getUsername()
+            );
+
+            throw new AccessDeniedException(Messages.EMAIL_NOT_VERIFIED);
+        }
+
         AuthResponse authResponse = buildAuthResponse(user);
 
         log.info(
@@ -162,7 +183,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void changeCurrentUserPassword(PasswordChangeRequest request) {
-        User currentUser = currentUserService.getCurrentUser();
+        User currentUser = currentUserService.getCurrentUserForUpdate();
 
         log.info(
                 "Попытка смены пароля текущего пользователя: userId={}, username={}",
@@ -198,6 +219,7 @@ public class AuthServiceImpl implements AuthService {
         currentUser.setCredentialsChangedAt(now);
 
         userRepository.save(currentUser);
+        passwordResetTokenRepository.invalidateUnusedTokens(currentUser.getId(), now);
 
         log.info(
                 "Пароль пользователя успешно изменён: userId={}, username={}",
@@ -209,7 +231,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public UserProfileResponse updateCurrentUserProfile(UserProfileUpdateRequest request) {
-        User currentUser = currentUserService.getCurrentUser();
+        User currentUser = currentUserService.getCurrentUserForUpdate();
 
         log.info(
                 "Попытка обновления профиля пользователя: userId={}, currentUsername={}, newUsername={}, currentEmail={}, newEmail={}",
@@ -220,16 +242,10 @@ public class AuthServiceImpl implements AuthService {
                 request.email()
         );
 
-        if (!currentUser.getEmail().equals(request.email())
-                && userRepository.existsByEmail(request.email())) {
-            log.warn(
-                    "Обновление профиля отклонено: email уже используется, userId={}, username={}, requestedEmail={}",
-                    currentUser.getId(),
-                    currentUser.getUsername(),
-                    request.email()
-            );
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
 
-            throw new UserAlreadyExistsException(Messages.USER_EMAIL_ALREADY_EXISTS);
+        if (!currentUser.getEmail().trim().toLowerCase(Locale.ROOT).equals(normalizedEmail)) {
+            throw new InvalidOperationException(Messages.EMAIL_CHANGE_REQUIRES_VERIFICATION);
         }
 
         if (!currentUser.getUsername().equals(request.username())
@@ -246,7 +262,6 @@ public class AuthServiceImpl implements AuthService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        currentUser.setEmail(request.email());
         currentUser.setUsername(request.username());
         currentUser.setUpdatedAt(now);
         currentUser.setCredentialsChangedAt(now);
@@ -267,6 +282,7 @@ public class AuthServiceImpl implements AuthService {
         return new UserProfileResponse(
                 user.getId(),
                 user.getEmail(),
+                user.isEmailVerified(),
                 user.getUsername(),
                 user.getStatus(),
                 user.getRole(),

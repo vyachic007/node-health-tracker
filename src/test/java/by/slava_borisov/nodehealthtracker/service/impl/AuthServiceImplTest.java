@@ -13,9 +13,12 @@ import by.slava_borisov.nodehealthtracker.exception.UserAlreadyExistsException;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
+import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.CurrentUserService;
+import by.slava_borisov.nodehealthtracker.service.EmailVerificationService;
 import by.slava_borisov.nodehealthtracker.service.JwtService;
+import by.slava_borisov.nodehealthtracker.util.Messages;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,12 @@ class AuthServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    @Mock
+    private EmailVerificationService emailVerificationService;
+
+    @Mock
+    private PasswordResetTokenRepository passwordResetTokenRepository;
+
     @InjectMocks
     private AuthServiceImpl authService;
 
@@ -80,7 +89,7 @@ class AuthServiceImplTest {
     @DisplayName("Регистрация пользователя - успешно")
     void register_success() {
         UserRegistrationRequest request = new UserRegistrationRequest(
-                "new@example.com",
+                "NEW@example.com",
                 "newuser",
                 "password123"
         );
@@ -90,6 +99,7 @@ class AuthServiceImplTest {
         when(passwordEncoder.encode("password123")).thenReturn("encodedPassword");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User saved = invocation.getArgument(0);
+            assertTrue(saved.isRegistrationPending());
             saved.setId(3L);
             return saved;
         });
@@ -100,6 +110,9 @@ class AuthServiceImplTest {
         assertEquals("newuser", result.username());
         assertEquals("new@example.com", result.email());
         assertEquals(UserStatus.ACTIVE, result.status());
+        assertFalse(result.emailVerified());
+
+        verify(emailVerificationService).sendVerificationCode("new@example.com");
 
         verify(userRepository, times(1)).save(any(User.class));
     }
@@ -220,7 +233,7 @@ class AuthServiceImplTest {
                 "newPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
         when(passwordEncoder.matches(
                 "oldPassword",
@@ -240,6 +253,11 @@ class AuthServiceImplTest {
         authService.changeCurrentUserPassword(request);
 
         verify(userRepository, times(1)).save(any(User.class));
+        assertEquals("newEncodedPassword", activeUser.getPasswordHash());
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                1L,
+                activeUser.getCredentialsChangedAt()
+        );
     }
 
     @Test
@@ -250,7 +268,7 @@ class AuthServiceImplTest {
                 "newPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(passwordEncoder.matches(
                 "wrongOldPassword",
                 "encodedPassword"))
@@ -267,7 +285,7 @@ class AuthServiceImplTest {
                 "oldPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
         when(passwordEncoder.matches(
                 "oldPassword",
@@ -284,11 +302,10 @@ class AuthServiceImplTest {
     @DisplayName("Обновление профиля - успешно")
     void updateCurrentUserProfile_success() {
         UserProfileUpdateRequest request = new UserProfileUpdateRequest(
-                "new@example.com",
+                "test@example.com",
                 "newuser");
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.existsByEmail(anyString())).thenReturn(false);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(userRepository.existsByUsername(anyString())).thenReturn(false);
         when(userRepository.save(any(User.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -297,36 +314,41 @@ class AuthServiceImplTest {
 
         assertNotNull(result);
         assertEquals("newuser", result.username());
-        assertEquals("new@example.com", result.email());
+        assertEquals("test@example.com", result.email());
     }
 
     @Test
-    @DisplayName("Обновление профиля - новый email уже существует")
-    void updateCurrentUserProfile_emailExists_throwsException() {
+    @DisplayName("Обновление профиля - прямое изменение email запрещено")
+    void updateCurrentUserProfile_emailChangeForbidden_throwsException() {
         UserProfileUpdateRequest request = new UserProfileUpdateRequest(
                 "existing@example.com",
                 "newuser"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.existsByEmail(anyString())).thenReturn(true);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
-        assertThrows(
-                UserAlreadyExistsException.class,
+        InvalidOperationException exception = assertThrows(
+                InvalidOperationException.class,
                 () -> authService.updateCurrentUserProfile(request)
         );
+
+        assertEquals(
+                Messages.EMAIL_CHANGE_REQUIRES_VERIFICATION,
+                exception.getMessage()
+        );
+        assertEquals("test@example.com", activeUser.getEmail());
+        verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
     @DisplayName("Обновление профиля - новый username уже существует")
     void updateCurrentUserProfile_usernameExists_throwsException() {
         UserProfileUpdateRequest request = new UserProfileUpdateRequest(
-                "new@example.com",
+                "test@example.com",
                 "existinguser"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.existsByEmail(anyString())).thenReturn(false);
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(userRepository.existsByUsername(anyString())).thenReturn(true);
 
         assertThrows(
@@ -347,11 +369,36 @@ class AuthServiceImplTest {
         user.setId(id);
         user.setUsername(username);
         user.setEmail(email);
+        user.setEmailVerified(true);
         user.setPasswordHash(passwordHash);
         user.setStatus(status);
         user.setRole(role);
         user.setCreatedAt(LocalDateTime.now());
         user.setUpdatedAt(LocalDateTime.now());
+        user.setCredentialsChangedAt(LocalDateTime.now());
         return user;
+    }
+
+    @Test
+    @DisplayName("Вход в систему - электронная почта не подтверждена")
+    void login_emailNotVerified_throwsException() {
+        activeUser.setEmailVerified(false);
+
+        UserLoginRequest request =
+                new UserLoginRequest("testuser", "password123");
+
+        when(userRepository.findByUsername("testuser"))
+                .thenReturn(Optional.of(activeUser));
+
+        when(passwordEncoder.matches("password123", "encodedPassword"))
+                .thenReturn(true);
+
+        AccessDeniedException exception = assertThrows(
+                AccessDeniedException.class,
+                () -> authService.login(request)
+        );
+
+        assertEquals(Messages.EMAIL_NOT_VERIFIED, exception.getMessage());
+        verify(jwtService, never()).generateToken(any(User.class));
     }
 }

@@ -26,6 +26,7 @@ export interface LoginResponse {
 export interface CurrentUser {
     id: number;
     email: string;
+    emailVerified: boolean;
     username: string;
     status: UserStatus;
     role: UserRole;
@@ -35,4 +36,39 @@ export interface CurrentUser {
 
 export interface PasswordResetRequest {
     email: string;
+}
+
+export interface PasswordResetConfirmRequest {
+    token: string;
+    newPassword: string;
+}
+
+export interface EmailVerificationConfirmRequest {
+    email: string;
+    code: string;
+    password: string;
+}
+
+export interface EmailVerificationResendRequest {
+    email: string;
+}
+
+export interface UserProfileUpdateRequest {
+    username: string;
+    email: string;
+}
+
+export interface PasswordChangeRequest {
+    currentPassword: string;
+    newPassword: string;
+}
+
+export interface EmailChangeRequest {
+    newEmail: string;
+    currentPassword: string;
+}
+
+export interface EmailChangeConfirmRequest {
+    newEmail: string;
+    code: string;
 }

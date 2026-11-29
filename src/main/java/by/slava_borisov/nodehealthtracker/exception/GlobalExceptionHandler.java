@@ -4,10 +4,13 @@ import by.slava_borisov.nodehealthtracker.dto.error.ApiErrorResponse;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.MailException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -40,6 +43,49 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(
                 HttpStatus.CONFLICT,
                 exception.getMessage(),
+                request.getRequestURI()
+        );
+    }
+
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolationException(
+            DataIntegrityViolationException exception,
+            HttpServletRequest request
+    ) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && "23505".equals(violation.getSQLState())) {
+
+                String constraintName = violation.getConstraintName();
+
+                if ("users_email_key".equals(constraintName)) {
+                    return buildErrorResponse(
+                            HttpStatus.CONFLICT,
+                            Messages.USER_EMAIL_ALREADY_EXISTS,
+                            request.getRequestURI()
+                    );
+                }
+
+                if ("users_username_key".equals(constraintName)) {
+                    return buildErrorResponse(
+                            HttpStatus.CONFLICT,
+                            Messages.USERNAME_ALREADY_EXISTS,
+                            request.getRequestURI()
+                    );
+                }
+            }
+        }
+
+        log.error(
+                "Нарушение целостности данных: method={}, path={}",
+                request.getMethod(),
+                request.getRequestURI()
+        );
+
+        return buildErrorResponse(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                Messages.INTERNAL_SERVER_ERROR,
                 request.getRequestURI()
         );
     }
@@ -146,6 +192,33 @@ public class GlobalExceptionHandler {
                 HttpStatus.NOT_FOUND,
                 Messages.RESOURCE_NOT_FOUND,
                 request.getRequestURI()
+        );
+    }
+
+    @ExceptionHandler(MailException.class)
+    public ResponseEntity<?> handleMailException(
+            MailException exception,
+            HttpServletRequest request
+    ) {
+        String path = request.getRequestURI();
+        String endpoint = path.substring(request.getContextPath().length());
+
+        log.warn(
+                "Ошибка отправки электронной почты: method={}, path={}, exceptionType={}",
+                request.getMethod(),
+                path,
+                exception.getClass().getSimpleName()
+        );
+
+        if ("/api/auth/password-reset/request".equals(endpoint)
+                || "/api/auth/email-verification/resend".equals(endpoint)) {
+            return ResponseEntity.noContent().build();
+        }
+
+        return buildErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                Messages.MAIL_DELIVERY_UNAVAILABLE,
+                path
         );
     }
 
