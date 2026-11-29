@@ -2,6 +2,7 @@ package by.slava_borisov.nodehealthtracker.service.impl;
 
 import by.slava_borisov.nodehealthtracker.config.MailProperties;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.util.MailExpirationFormatter;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -68,7 +69,7 @@ class PasswordResetMailServiceImplTest {
         String expectedBody = Messages.PASSWORD_RESET_EMAIL_BODY.formatted(
                 user.getUsername(),
                 rawToken,
-                expiresAt
+                MailExpirationFormatter.format(expiresAt)
         );
         assertEquals(expectedBody, sentEmail.getText());
     }

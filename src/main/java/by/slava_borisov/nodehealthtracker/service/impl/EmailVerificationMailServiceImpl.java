@@ -2,6 +2,7 @@ package by.slava_borisov.nodehealthtracker.service.impl;
 
 import by.slava_borisov.nodehealthtracker.config.MailProperties;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationMailService;
+import by.slava_borisov.nodehealthtracker.util.MailExpirationFormatter;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +31,10 @@ public class EmailVerificationMailServiceImpl implements EmailVerificationMailSe
         message.setTo(email);
         message.setSubject(Messages.EMAIL_VERIFICATION_SUBJECT);
         message.setText(
-                Messages.EMAIL_VERIFICATION_BODY.formatted(code, expiresAt)
+                Messages.EMAIL_VERIFICATION_BODY.formatted(
+                        code,
+                        MailExpirationFormatter.format(expiresAt)
+                )
         );
 
         log.info("Отправка кода подтверждения электронной почты: email={}", email);
