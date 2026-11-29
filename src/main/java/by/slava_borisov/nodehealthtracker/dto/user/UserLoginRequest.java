@@ -1,5 +1,6 @@
 package by.slava_borisov.nodehealthtracker.dto.user;
 
+import by.slava_borisov.nodehealthtracker.validation.BcryptByteLength;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 
@@ -19,6 +20,7 @@ public record UserLoginRequest(
                 format = "password"
         )
         @NotBlank
+        @BcryptByteLength
         String password
 ) {
 }

@@ -1,8 +1,9 @@
 package by.slava_borisov.nodehealthtracker.dto.user;
 
+import by.slava_borisov.nodehealthtracker.validation.BcryptByteLength;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.CodePointLength;
 
 @Schema(description = "Данные для подтверждения восстановления пароля")
 public record PasswordResetConfirmRequest(
@@ -18,11 +19,12 @@ public record PasswordResetConfirmRequest(
                 description = "Новый пароль пользователя",
                 example = "NewStrongPassword123",
                 minLength = 8,
-                maxLength = 100,
+                maxLength = 72,
                 format = "password"
         )
         @NotBlank
-        @Size(min = 8, max = 100)
+        @CodePointLength(min = 8)
+        @BcryptByteLength
         String newPassword
 ) {
 }

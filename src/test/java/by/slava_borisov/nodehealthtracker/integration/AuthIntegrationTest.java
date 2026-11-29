@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.mail.MailSendException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -453,6 +454,234 @@ class AuthIntegrationTest {
             start.countDown();
             executor.shutdownNow();
         }
+    }
+
+
+    @Test
+    @DisplayName("Регистрация с недопустимым паролем отклоняется")
+    void registrationWithInvalidPassword_isRejected() throws Exception {
+        for (String password : List.of(
+                "1234567",
+                "a".repeat(73),
+                "я".repeat(37)
+        )) {
+            postRequest("/register", Map.of(
+                    "email", email,
+                    "username", username,
+                    "password", password
+            ))
+                    .andExpect(status().isBadRequest());
+        }
+
+        assertTrue(userRepository.findByEmail(email).isEmpty());
+
+        verifyNoInteractions(verificationMailService);
+    }
+
+    @Test
+    @DisplayName("Недопустимый новый пароль не изменяет текущий пароль")
+    void passwordChangeWithInvalidPassword_isRejected() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(PASSWORD);
+        String passwordHash = findUser().getPasswordHash();
+
+        for (String password : List.of(
+                "1234567",
+                "a".repeat(73),
+                "я".repeat(37)
+        )) {
+            mockMvc.perform(
+                    patch("/api/auth/me/password")
+                            .servletPath("/api/auth/me/password")
+                            .header("Authorization", "Bearer " + jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "currentPassword", PASSWORD,
+                                    "newPassword", password
+                            )))
+            )
+                    .andExpect(status().isBadRequest());
+        }
+
+        assertEquals(passwordHash, findUser().getPasswordHash());
+
+        profile(jwt)
+                .andExpect(status().isOk());
+
+        login(PASSWORD)
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Недопустимый пароль не расходует токен восстановления")
+    void passwordResetWithInvalidPassword_preservesToken() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String resetToken = requestPasswordReset();
+        String passwordHash = findUser().getPasswordHash();
+
+        for (String password : List.of(
+                "1234567",
+                "a".repeat(73),
+                "я".repeat(37)
+        )) {
+            postRequest("/password-reset/confirm", Map.of(
+                    "token", resetToken,
+                    "newPassword", password
+            ))
+                    .andExpect(status().isBadRequest());
+        }
+
+        assertEquals(passwordHash, findUser().getPasswordHash());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", NEW_PASSWORD
+        ))
+                .andExpect(status().isNoContent());
+
+        login(PASSWORD)
+                .andExpect(status().isUnauthorized());
+
+        login(NEW_PASSWORD)
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Пароль размером 72 байта работает при регистрации и входе")
+    void passwordAtBcryptLimit_isAccepted() throws Exception {
+        String password = "я".repeat(36);
+
+        postRequest("/register", Map.of(
+                "email", email,
+                "username", username,
+                "password", password
+        ))
+                .andExpect(status().is2xxSuccessful());
+
+        ArgumentCaptor<String> codeCaptor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService)
+                .sendVerificationCode(
+                        eq(email),
+                        codeCaptor.capture(),
+                        any(LocalDateTime.class)
+                );
+
+        postRequest("/email-verification/confirm", Map.of(
+                "email", email,
+                "code", codeCaptor.getValue(),
+                "password", password
+        ))
+                .andExpect(status().isNoContent());
+
+        login(password)
+                .andExpect(status().isOk());
+
+        assertTrue(findUser().isEmailVerified());
+    }
+
+
+    @Test
+    @DisplayName("Старый шестисимвольный пароль позволяет подтвердить почту и войти")
+    void legacyPassword_remainsUsable() throws Exception {
+        String code = register();
+        String legacyPassword = "old123";
+
+        User user = findUser();
+
+        user.setPasswordHash(
+                new BCryptPasswordEncoder().encode(legacyPassword)
+        );
+
+        userRepository.saveAndFlush(user);
+
+        postRequest("/email-verification/confirm", Map.of(
+                "email", email,
+                "code", code,
+                "password", legacyPassword
+        ))
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(legacyPassword);
+
+        mockMvc.perform(
+                patch("/api/auth/me/password")
+                        .servletPath("/api/auth/me/password")
+                        .header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "currentPassword", legacyPassword,
+                                "newPassword", NEW_PASSWORD
+                        )))
+        )
+                .andExpect(status().isOk());
+
+        profile(jwt)
+                .andExpect(status().isUnauthorized());
+
+        login(legacyPassword)
+                .andExpect(status().isUnauthorized());
+
+        login(NEW_PASSWORD)
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Слишком длинные текущие пароли отклоняются до проверки BCrypt")
+    void oversizedCurrentPasswords_areRejected() throws Exception {
+        String code = register();
+        String oversizedPassword = "a".repeat(73);
+
+        postRequest("/email-verification/confirm", Map.of(
+                "email", email,
+                "code", code,
+                "password", oversizedPassword
+        ))
+                .andExpect(status().isBadRequest());
+
+        assertEquals(0, findToken().getFailedAttempts());
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        login(oversizedPassword)
+                .andExpect(status().isBadRequest());
+
+        String jwt = loginAndGetToken(PASSWORD);
+        String passwordHash = findUser().getPasswordHash();
+
+        postRequest("/me/email-change/request", Map.of(
+                "newEmail", newEmail,
+                "currentPassword", oversizedPassword
+        ), jwt)
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(
+                patch("/api/auth/me/password")
+                        .servletPath("/api/auth/me/password")
+                        .header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "currentPassword", oversizedPassword,
+                                "newPassword", NEW_PASSWORD
+                        )))
+        )
+                .andExpect(status().isBadRequest());
+
+        assertEquals(passwordHash, findUser().getPasswordHash());
+        assertEquals(email, findUser().getEmail());
+
+        profile(jwt)
+                .andExpect(status().isOk());
     }
 
     private String register() throws Exception {

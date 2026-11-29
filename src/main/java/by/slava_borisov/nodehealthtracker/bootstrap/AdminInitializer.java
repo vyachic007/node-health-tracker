@@ -5,6 +5,7 @@ import by.slava_borisov.nodehealthtracker.model.entity.User;
 import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -26,6 +27,7 @@ public class AdminInitializer implements CommandLineRunner {
     private final AdminProperties adminProperties;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final Validator validator;
 
     @Override
     @Transactional
@@ -38,6 +40,16 @@ public class AdminInitializer implements CommandLineRunner {
         if (!hasAdminCredentials()) {
             log.warn("ADMIN_USERNAME, ADMIN_EMAIL или ADMIN_PASSWORD не заданы. Первый администратор не создан.");
             return;
+        }
+
+        if (!validator.validateValue(
+                AdminProperties.class,
+                "password",
+                adminProperties.password()
+        ).isEmpty()) {
+            throw new IllegalStateException(
+                    "ADMIN_PASSWORD должен содержать не менее 8 символов и не более 72 байт UTF-8"
+            );
         }
 
         String username = adminProperties.username().trim();
