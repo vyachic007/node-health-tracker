@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { JSX } from 'react';
 import { AppProviders } from './providers/AppProviders';
 import { LoginPage } from '../features/auth/pages/LoginPage';
+import { ProfilePage } from '../features/auth/pages/ProfilePage';
 import { EmailVerificationPage } from '../features/auth/pages/EmailVerificationPage';
 import { PasswordResetPage } from '../features/auth/pages/PasswordResetPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
@@ -71,6 +72,7 @@ function AppRoutes() {
                 >
                     <Route path="/" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/dashboard" element={<DashboardPage />} />
+                    <Route path="/profile" element={<ProfilePage />} />
 
                     <Route path="/nodes" element={<NodesPage />} />
 

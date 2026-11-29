@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SnackbarProvider } from 'notistack';
 import { useState, type ReactNode } from 'react';
-import { AuthProvider } from '../../features/auth/store/AuthContext';
+import { AuthProvider } from '../../features/auth/store/AuthProvider';
 import { AppThemeProvider } from './AppThemeProvider';
 
 interface AppProvidersProps {

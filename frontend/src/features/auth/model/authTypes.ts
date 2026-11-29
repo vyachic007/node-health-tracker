@@ -52,3 +52,23 @@ export interface EmailVerificationConfirmRequest {
 export interface EmailVerificationResendRequest {
     email: string;
 }
+
+export interface UserProfileUpdateRequest {
+    username: string;
+    email: string;
+}
+
+export interface PasswordChangeRequest {
+    currentPassword: string;
+    newPassword: string;
+}
+
+export interface EmailChangeRequest {
+    newEmail: string;
+    currentPassword: string;
+}
+
+export interface EmailChangeConfirmRequest {
+    newEmail: string;
+    code: string;
+}

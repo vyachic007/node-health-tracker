@@ -25,6 +25,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
 import GroupIcon from '@mui/icons-material/Group';
 import LogoutIcon from '@mui/icons-material/Logout';
+import ProfileIcon from '@mui/icons-material/Person';
 import MenuIcon from '@mui/icons-material/Menu';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import LightModeIcon from '@mui/icons-material/LightMode';
@@ -175,6 +176,19 @@ export function AppLayout() {
                     <Typography variant="caption" color="text.secondary">
                         Роль: {user?.role === 'ROLE_ADMIN' ? 'Администратор' : 'Пользователь'}
                     </Typography>
+
+                    <ListItemButton
+                        component={NavLink}
+                        to="/profile"
+                        selected={location.pathname === '/profile'}
+                        onClick={() => setIsMobileOpen(false)}
+                        sx={{ borderRadius: 3 }}
+                    >
+                        <ListItemIcon>
+                            <ProfileIcon />
+                        </ListItemIcon>
+                        <ListItemText primary="Мой профиль" />
+                    </ListItemButton>
 
                     <ListItemButton onClick={handleLogout} sx={{ borderRadius: 3 }}>
                         <ListItemIcon>
