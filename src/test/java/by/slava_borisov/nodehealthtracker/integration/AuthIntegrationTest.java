@@ -17,8 +17,10 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.mail.MailSendException;
@@ -29,7 +31,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +76,9 @@ class AuthIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private ApplicationContext applicationContext;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @MockitoSpyBean
@@ -106,6 +113,39 @@ class AuthIntegrationTest {
         newEmail = "new_" + email;
 
         clientAddress = "192.0.2." + CLIENT_SEQUENCE.incrementAndGet();
+    }
+
+    @Test
+    @DisplayName("Защищённые endpoints доступны только с действительным JWT")
+    void protectedEndpoints_requireJwt() throws Exception {
+        assertTrue(
+                applicationContext.getBeansOfType(UserDetailsService.class).isEmpty()
+        );
+
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message")
+                        .value(Messages.JWT_TOKEN_REQUIRED));
+
+        String credentials = Base64.getEncoder().encodeToString(
+                (username + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8)
+        );
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Basic " + credentials))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message")
+                        .value(Messages.JWT_TOKEN_REQUIRED));
+
+        String jwt = loginAndGetToken(PASSWORD);
+
+        profile(jwt)
+                .andExpect(status().isOk());
     }
 
     @Test
