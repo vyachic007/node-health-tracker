@@ -4,7 +4,6 @@ import by.slava_borisov.nodehealthtracker.config.EmailVerificationProperties;
 import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.EmailChangeRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.EmailVerificationConfirmRequest;
-import by.slava_borisov.nodehealthtracker.exception.AccessDeniedException;
 import by.slava_borisov.nodehealthtracker.exception.InvalidCredentialsException;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
 import by.slava_borisov.nodehealthtracker.exception.UserAlreadyExistsException;
@@ -99,7 +98,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     @Override
     @Transactional
     public void requestEmailChange(EmailChangeRequest request) {
-        User user = getCurrentUserForUpdate();
+        User user = currentUserService.getCurrentUserForUpdate();
 
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new InvalidCredentialsException(Messages.CURRENT_PASSWORD_INVALID);
@@ -123,7 +122,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     @Override
     @Transactional(noRollbackFor = InvalidOperationException.class)
     public void confirmEmailChange(EmailChangeConfirmRequest request) {
-        User user = getCurrentUserForUpdate();
+        User user = currentUserService.getCurrentUserForUpdate();
 
         String newEmail = normalizeEmail(request.newEmail());
 
@@ -157,27 +156,6 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 user.getId(),
                 newEmail
         );
-    }
-
-    private User getCurrentUserForUpdate() {
-        User principal = currentUserService.getCurrentUser();
-
-        User user = userRepository.findByIdForUpdate(principal.getId())
-                .orElseThrow(() -> new AccessDeniedException(Messages.ACCESS_DENIED));
-
-        if (user.getStatus() == UserStatus.BLOCKED) {
-            throw new AccessDeniedException(Messages.USER_BLOCKED);
-        }
-
-        if (!user.isEmailVerified()) {
-            throw new AccessDeniedException(Messages.EMAIL_NOT_VERIFIED);
-        }
-
-        if (!user.getCredentialsChangedAt().equals(principal.getCredentialsChangedAt())) {
-            throw new AccessDeniedException(Messages.JWT_TOKEN_REVOKED);
-        }
-
-        return user;
     }
 
     private void validateNewEmail(User user, String newEmail) {

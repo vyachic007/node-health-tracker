@@ -517,10 +517,7 @@ class EmailVerificationServiceImplTest {
     private void mockAuthenticatedUser() {
         user.setEmailVerified(true);
 
-        when(currentUserService.getCurrentUser())
+        when(currentUserService.getCurrentUserForUpdate())
                 .thenReturn(user);
-
-        when(userRepository.findByIdForUpdate(1L))
-                .thenReturn(Optional.of(user));
     }
 }

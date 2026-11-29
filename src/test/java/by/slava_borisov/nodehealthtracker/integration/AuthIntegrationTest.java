@@ -684,6 +684,48 @@ class AuthIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+
+    @Test
+    @DisplayName("Конкурентное изменение профиля с одним JWT выполняется только один раз")
+    void concurrentProfileUpdates_onlyOneSucceeds() throws Exception {
+        String code = register();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        String jwt = loginAndGetToken(PASSWORD);
+        String updatedUsername = "updated_" + username;
+
+        List<Integer> statuses = runConcurrently(2, () ->
+                mockMvc.perform(
+                        patch("/api/auth/me")
+                                .servletPath("/api/auth/me")
+                                .header("Authorization", "Bearer " + jwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of(
+                                        "email", email,
+                                        "username", updatedUsername
+                                )))
+                )
+                        .andReturn()
+                        .getResponse()
+                        .getStatus()
+        );
+
+        assertEquals(List.of(200, 401), statuses);
+
+        assertEquals(updatedUsername, findUser().getUsername());
+
+        profile(jwt)
+                .andExpect(status().isUnauthorized());
+
+        postRequest("/login", Map.of(
+                "username", updatedUsername,
+                "password", PASSWORD
+        ))
+                .andExpect(status().isOk());
+    }
+
     private String register() throws Exception {
         postRequest("/register", Map.of(
                 "email", email,

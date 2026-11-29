@@ -232,8 +232,7 @@ class AuthServiceImplTest {
                 "newPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
         when(passwordEncoder.matches(
                 "oldPassword",
@@ -268,8 +267,7 @@ class AuthServiceImplTest {
                 "newPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(passwordEncoder.matches(
                 "wrongOldPassword",
                 "encodedPassword"))
@@ -286,8 +284,7 @@ class AuthServiceImplTest {
                 "oldPassword"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
         when(passwordEncoder.matches(
                 "oldPassword",
@@ -307,8 +304,7 @@ class AuthServiceImplTest {
                 "test@example.com",
                 "newuser");
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(userRepository.existsByUsername(anyString())).thenReturn(false);
         when(userRepository.save(any(User.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -328,8 +324,7 @@ class AuthServiceImplTest {
                 "newuser"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
 
         InvalidOperationException exception = assertThrows(
                 InvalidOperationException.class,
@@ -352,8 +347,7 @@ class AuthServiceImplTest {
                 "existinguser"
         );
 
-        when(currentUserService.getCurrentUser()).thenReturn(activeUser);
-        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeUser));
+        when(currentUserService.getCurrentUserForUpdate()).thenReturn(activeUser);
         when(userRepository.existsByUsername(anyString())).thenReturn(true);
 
         assertThrows(

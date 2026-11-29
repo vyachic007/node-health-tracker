@@ -182,9 +182,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void changeCurrentUserPassword(PasswordChangeRequest request) {
-        User currentUser = userRepository
-                .findByIdForUpdate(currentUserService.getCurrentUser().getId())
-                .orElseThrow(() -> new AccessDeniedException(Messages.ACCESS_DENIED));
+        User currentUser = currentUserService.getCurrentUserForUpdate();
 
         log.info(
                 "Попытка смены пароля текущего пользователя: userId={}, username={}",
@@ -232,9 +230,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public UserProfileResponse updateCurrentUserProfile(UserProfileUpdateRequest request) {
-        User currentUser = userRepository
-                .findByIdForUpdate(currentUserService.getCurrentUser().getId())
-                .orElseThrow(() -> new AccessDeniedException(Messages.ACCESS_DENIED));
+        User currentUser = currentUserService.getCurrentUserForUpdate();
 
         log.info(
                 "Попытка обновления профиля пользователя: userId={}, currentUsername={}, newUsername={}, currentEmail={}, newEmail={}",
