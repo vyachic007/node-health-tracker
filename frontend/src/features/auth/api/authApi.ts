@@ -6,6 +6,7 @@ import type {
     LoginRequest,
     LoginResponse,
     PasswordResetRequest,
+    PasswordResetConfirmRequest,
     RegisterRequest,
 } from '../model/authTypes';
 
@@ -44,5 +45,9 @@ export const authApi = {
 
     async requestPasswordReset(payload: PasswordResetRequest): Promise<void> {
         await apiClient.post('/api/auth/password-reset/request', payload);
+    },
+
+    async confirmPasswordReset(payload: PasswordResetConfirmRequest): Promise<void> {
+        await apiClient.post('/api/auth/password-reset/confirm', payload);
     },
 };
