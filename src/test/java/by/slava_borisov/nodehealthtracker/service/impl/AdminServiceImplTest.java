@@ -269,6 +269,9 @@ class AdminServiceImplTest {
                 RoleName.ROLE_USER,
                 UserStatus.ACTIVE);
 
+        userToUpdate.setRegistrationPending(true);
+        userToUpdate.setEmailVerified(false);
+
         when(userRepository.findByIdForUpdate(2L))
                 .thenReturn(Optional.of(userToUpdate));
 
@@ -282,6 +285,8 @@ class AdminServiceImplTest {
 
         assertNotNull(result);
         assertEquals(RoleName.ROLE_ADMIN, result.role());
+        assertFalse(userToUpdate.isRegistrationPending());
+        assertFalse(userToUpdate.isEmailVerified());
         assertNotNull(userToUpdate.getCredentialsChangedAt());
 
         verify(passwordResetTokenRepository).invalidateUnusedTokens(

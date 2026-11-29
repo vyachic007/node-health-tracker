@@ -35,6 +35,9 @@ public class User {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified;
 
+    @Column(name = "registration_pending", nullable = false)
+    private boolean registrationPending;
+
     @Column(name = "username", nullable = false, unique = true, length = 100)
     private String username;
 

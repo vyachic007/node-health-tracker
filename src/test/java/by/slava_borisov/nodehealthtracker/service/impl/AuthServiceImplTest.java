@@ -99,6 +99,7 @@ class AuthServiceImplTest {
         when(passwordEncoder.encode("password123")).thenReturn("encodedPassword");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User saved = invocation.getArgument(0);
+            assertTrue(saved.isRegistrationPending());
             saved.setId(3L);
             return saved;
         });

@@ -237,6 +237,8 @@ class EmailVerificationServiceImplTest {
     @Test
     @DisplayName("Правильный код и пароль подтверждают почту")
     void confirmEmail_success() {
+        user.setRegistrationPending(true);
+
         mockExistingToken();
 
         when(passwordEncoder.matches(PASSWORD, PASSWORD_HASH))
@@ -249,6 +251,7 @@ class EmailVerificationServiceImplTest {
         );
 
         assertTrue(user.isEmailVerified());
+        assertFalse(user.isRegistrationPending());
         assertNotNull(token.getUsedAt());
 
         assertEquals(
@@ -258,6 +261,11 @@ class EmailVerificationServiceImplTest {
 
         verify(userRepository).save(user);
         verify(tokenRepository).save(token);
+
+        verify(passwordResetTokenRepository).invalidateUnusedTokens(
+                1L,
+                user.getCredentialsChangedAt()
+        );
     }
 
     @Test

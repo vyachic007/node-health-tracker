@@ -6,7 +6,9 @@ import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
 import by.slava_borisov.nodehealthtracker.model.entity.PasswordResetToken;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.model.enums.UserStatus;
+import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.PasswordResetTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.PasswordResetMailService;
@@ -41,6 +43,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetMailService passwordResetMailService;
     private final PasswordResetProperties passwordResetProperties;
+    private final EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @Override
     @Transactional
@@ -104,6 +107,15 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         user.setPasswordChangedAt(now);
         user.setCredentialsChangedAt(now);
 
+        if (!user.isEmailVerified()) {
+            user.setEmailVerified(true);
+            user.setRegistrationPending(false);
+
+            emailVerificationTokenRepository.findByUserId(user.getId())
+                    .filter(token -> token.getUsedAt() == null)
+                    .ifPresent(token -> token.setUsedAt(now));
+        }
+
         userRepository.save(user);
         passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
@@ -125,7 +137,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             return;
         }
 
-        if (!user.isEmailVerified()) {
+        if (!canRecoverPassword(user)) {
             return;
         }
 
@@ -214,9 +226,15 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             throw new InvalidOperationException(Messages.USER_BLOCKED);
         }
 
-        if (!passwordResetToken.getUser().isEmailVerified()) {
+        if (!canRecoverPassword(passwordResetToken.getUser())) {
             throw new InvalidOperationException(Messages.EMAIL_NOT_VERIFIED);
         }
+    }
+
+    private boolean canRecoverPassword(User user) {
+        return user.isEmailVerified()
+                || (user.isRegistrationPending()
+                && user.getRole() == RoleName.ROLE_USER);
     }
 
     private String hashToken(String token) {

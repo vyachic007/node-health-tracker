@@ -2,6 +2,7 @@ package by.slava_borisov.nodehealthtracker.integration;
 
 import by.slava_borisov.nodehealthtracker.model.entity.EmailVerificationToken;
 import by.slava_borisov.nodehealthtracker.model.entity.User;
+import by.slava_borisov.nodehealthtracker.model.enums.RoleName;
 import by.slava_borisov.nodehealthtracker.repository.EmailVerificationTokenRepository;
 import by.slava_borisov.nodehealthtracker.repository.UserRepository;
 import by.slava_borisov.nodehealthtracker.service.EmailVerificationMailService;
@@ -1104,6 +1105,178 @@ class AuthIntegrationTest {
         }
 
         return responseStatus;
+    }
+
+
+    @Test
+    @DisplayName("Восстановление пароля завершает регистрацию нового пользователя")
+    void pendingRegistration_passwordReset_verifiesEmail() throws Exception {
+        String verificationCode = register();
+
+        assertTrue(findUser().isRegistrationPending());
+        assertFalse(findUser().isEmailVerified());
+
+        String resetToken = requestPasswordReset();
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", PASSWORD
+        ))
+                .andExpect(status().isBadRequest());
+
+        assertTrue(findUser().isRegistrationPending());
+        assertFalse(findUser().isEmailVerified());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", NEW_PASSWORD
+        ))
+                .andExpect(status().isNoContent());
+
+        assertTrue(findUser().isEmailVerified());
+        assertFalse(findUser().isRegistrationPending());
+        assertNotNull(findToken().getUsedAt());
+
+        confirm(verificationCode)
+                .andExpect(status().isBadRequest());
+
+        login(PASSWORD)
+                .andExpect(status().isUnauthorized());
+
+        login(NEW_PASSWORD)
+                .andExpect(status().isOk());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", "anotherPassword123"
+        ))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Старый неподтверждённый аккаунт нельзя восстановить через email")
+    void legacyUnverifiedAccount_passwordReset_isUnavailable() throws Exception {
+        register();
+
+        User user = findUser();
+        user.setRegistrationPending(false);
+
+        userRepository.saveAndFlush(user);
+
+        String originalHash = user.getPasswordHash();
+
+        postRequest("/password-reset/request", Map.of(
+                "email", email
+        ))
+                .andExpect(status().isNoContent());
+
+        verifyNoInteractions(passwordResetMailService);
+
+        assertFalse(findUser().isEmailVerified());
+        assertFalse(findUser().isRegistrationPending());
+        assertEquals(originalHash, findUser().getPasswordHash());
+    }
+
+    @Test
+    @DisplayName("Неподтверждённый административный аккаунт нельзя восстановить")
+    void unverifiedAdmin_passwordReset_isUnavailable() throws Exception {
+        register();
+
+        User user = findUser();
+        user.setRole(RoleName.ROLE_ADMIN);
+        user.setRegistrationPending(false);
+
+        userRepository.saveAndFlush(user);
+
+        String originalHash = user.getPasswordHash();
+
+        postRequest("/password-reset/request", Map.of(
+                "email", email
+        ))
+                .andExpect(status().isNoContent());
+
+        verifyNoInteractions(passwordResetMailService);
+
+        assertFalse(findUser().isEmailVerified());
+        assertEquals(originalHash, findUser().getPasswordHash());
+    }
+
+    @Test
+    @DisplayName("Обычное подтверждение почты аннулирует токен восстановления")
+    void normalVerification_invalidatesPendingResetToken() throws Exception {
+        String code = register();
+        String resetToken = requestPasswordReset();
+
+        confirm(code)
+                .andExpect(status().isNoContent());
+
+        assertTrue(findUser().isEmailVerified());
+        assertFalse(findUser().isRegistrationPending());
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", NEW_PASSWORD
+        ))
+                .andExpect(status().isBadRequest());
+
+        login(PASSWORD)
+                .andExpect(status().isOk());
+
+        login(NEW_PASSWORD)
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Конкурентное подтверждение почты и восстановление выполняются только один раз")
+    void concurrentVerificationAndReset_onlyOneSucceeds() throws Exception {
+        String code = register();
+        String resetToken = requestPasswordReset();
+
+        AtomicInteger sequence = new AtomicInteger();
+
+        List<Integer> statuses = runConcurrently(2, () -> {
+            ResultActions result;
+
+            if (sequence.getAndIncrement() == 0) {
+                result = confirm(code);
+            } else {
+                result = postRequest("/password-reset/confirm", Map.of(
+                        "token", resetToken,
+                        "newPassword", NEW_PASSWORD
+                ));
+            }
+
+            return result.andReturn()
+                    .getResponse()
+                    .getStatus();
+        });
+
+        assertEquals(List.of(204, 400), statuses);
+
+        assertTrue(findUser().isEmailVerified());
+        assertFalse(findUser().isRegistrationPending());
+        assertNotNull(findToken().getUsedAt());
+
+        int originalPasswordStatus = login(PASSWORD)
+                .andReturn()
+                .getResponse()
+                .getStatus();
+
+        int newPasswordStatus = login(NEW_PASSWORD)
+                .andReturn()
+                .getResponse()
+                .getStatus();
+
+        assertTrue(
+                (originalPasswordStatus == 200 && newPasswordStatus == 401)
+                || (originalPasswordStatus == 401 && newPasswordStatus == 200)
+        );
+
+        postRequest("/password-reset/confirm", Map.of(
+                "token", resetToken,
+                "newPassword", "anotherPassword123"
+        ))
+                .andExpect(status().isBadRequest());
     }
 
     private String register() throws Exception {

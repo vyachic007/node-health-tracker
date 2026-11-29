@@ -251,6 +251,7 @@ public class AdminServiceImpl implements AdminService {
         user.setUpdatedAt(now);
 
         if (previousRole != request.role()) {
+            user.setRegistrationPending(false);
             invalidateUserTokens(user, now);
         }
 

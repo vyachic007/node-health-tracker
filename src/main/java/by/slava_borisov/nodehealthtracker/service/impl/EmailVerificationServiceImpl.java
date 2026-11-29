@@ -80,6 +80,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         }
 
         user.setEmailVerified(true);
+        user.setRegistrationPending(false);
         user.setUpdatedAt(now);
         user.setCredentialsChangedAt(now);
 
@@ -87,6 +88,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
 
         userRepository.save(user);
         emailVerificationTokenRepository.save(token);
+        passwordResetTokenRepository.invalidateUnusedTokens(user.getId(), now);
 
         log.info(
                 "Электронная почта успешно подтверждена: userId={}, username={}",
