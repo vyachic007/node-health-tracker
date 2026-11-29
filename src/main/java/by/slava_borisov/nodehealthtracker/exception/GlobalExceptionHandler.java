@@ -4,6 +4,8 @@ import by.slava_borisov.nodehealthtracker.dto.error.ApiErrorResponse;
 import by.slava_borisov.nodehealthtracker.util.Messages;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.http.HttpStatus;
@@ -41,6 +43,49 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(
                 HttpStatus.CONFLICT,
                 exception.getMessage(),
+                request.getRequestURI()
+        );
+    }
+
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolationException(
+            DataIntegrityViolationException exception,
+            HttpServletRequest request
+    ) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && "23505".equals(violation.getSQLState())) {
+
+                String constraintName = violation.getConstraintName();
+
+                if ("users_email_key".equals(constraintName)) {
+                    return buildErrorResponse(
+                            HttpStatus.CONFLICT,
+                            Messages.USER_EMAIL_ALREADY_EXISTS,
+                            request.getRequestURI()
+                    );
+                }
+
+                if ("users_username_key".equals(constraintName)) {
+                    return buildErrorResponse(
+                            HttpStatus.CONFLICT,
+                            Messages.USERNAME_ALREADY_EXISTS,
+                            request.getRequestURI()
+                    );
+                }
+            }
+        }
+
+        log.error(
+                "Нарушение целостности данных: method={}, path={}",
+                request.getMethod(),
+                request.getRequestURI()
+        );
+
+        return buildErrorResponse(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                Messages.INTERNAL_SERVER_ERROR,
                 request.getRequestURI()
         );
     }

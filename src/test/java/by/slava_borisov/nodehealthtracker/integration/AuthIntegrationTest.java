@@ -11,15 +11,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.mail.MailSendException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -31,6 +35,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -68,8 +73,11 @@ class AuthIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Autowired
+    @MockitoSpyBean
     private UserRepository userRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private EmailVerificationTokenRepository tokenRepository;
@@ -79,6 +87,9 @@ class AuthIntegrationTest {
 
     @MockitoBean
     private PasswordResetMailService passwordResetMailService;
+
+    @MockitoSpyBean
+    private PasswordEncoder passwordEncoder;
 
     private String email;
     private String username;
@@ -724,6 +735,375 @@ class AuthIntegrationTest {
                 "password", PASSWORD
         ))
                 .andExpect(status().isOk());
+    }
+
+
+    @Test
+    @EnabledIfSystemProperty(
+            named = "nht.auth-test.driver",
+            matches = "org[.]postgresql[.]Driver"
+    )
+    @DisplayName("Конкурентная регистрация с одинаковым email возвращает HTTP 409")
+    void concurrentRegistration_duplicateEmail_returnsConflict() throws Exception {
+        synchronizePasswordEncoding();
+
+        AtomicInteger sequence = new AtomicInteger();
+
+        List<Integer> statuses = runConcurrently(2, () ->
+                registrationStatus(
+                        email,
+                        username + "_" + sequence.incrementAndGet(),
+                        Messages.USER_EMAIL_ALREADY_EXISTS
+                )
+        );
+
+        assertEquals(List.of(200, 409), statuses);
+        assertTrue(userRepository.findByEmail(email).isPresent());
+
+        verify(verificationMailService, times(1))
+                .sendVerificationCode(
+                        eq(email),
+                        anyString(),
+                        any(LocalDateTime.class)
+                );
+
+        assertNotNull(findToken());
+    }
+
+    @Test
+    @EnabledIfSystemProperty(
+            named = "nht.auth-test.driver",
+            matches = "org[.]postgresql[.]Driver"
+    )
+    @DisplayName("Конкурентная регистрация с одинаковым username возвращает HTTP 409")
+    void concurrentRegistration_duplicateUsername_returnsConflict() throws Exception {
+        synchronizePasswordEncoding();
+
+        AtomicInteger sequence = new AtomicInteger();
+
+        List<Integer> statuses = runConcurrently(2, () ->
+                registrationStatus(
+                        sequence.incrementAndGet() == 1 ? email : newEmail,
+                        username,
+                        Messages.USERNAME_ALREADY_EXISTS
+                )
+        );
+
+        assertEquals(List.of(200, 409), statuses);
+
+        assertTrue(userRepository.findByUsername(username).isPresent());
+
+        assertNotEquals(
+                userRepository.findByEmail(email).isPresent(),
+                userRepository.findByEmail(newEmail).isPresent()
+        );
+
+        verify(verificationMailService, times(1))
+                .sendVerificationCode(
+                        anyString(),
+                        anyString(),
+                        any(LocalDateTime.class)
+                );
+    }
+
+    private void synchronizePasswordEncoding() {
+        CyclicBarrier barrier = new CyclicBarrier(2);
+
+        doAnswer(invocation -> {
+            barrier.await(10, TimeUnit.SECONDS);
+
+            return invocation.callRealMethod();
+        }).when(passwordEncoder).encode(PASSWORD);
+    }
+
+    private int registrationStatus(
+            String registrationEmail,
+            String registrationUsername,
+            String expectedConflictMessage
+    ) throws Exception {
+        ResultActions result = postRequest("/register", Map.of(
+                "email", registrationEmail,
+                "username", registrationUsername,
+                "password", PASSWORD
+        ));
+
+        int responseStatus = result.andReturn()
+                .getResponse()
+                .getStatus();
+
+        if (responseStatus == 409) {
+            result.andExpect(
+                    jsonPath("$.message").value(expectedConflictMessage)
+            );
+        }
+
+        return responseStatus;
+    }
+
+
+    @Test
+    @EnabledIfSystemProperty(
+            named = "nht.auth-test.driver",
+            matches = "org[.]postgresql[.]Driver"
+    )
+    @DisplayName("Конкурентное изменение username возвращает HTTP 409")
+    void concurrentUsernameChanges_returnsConflict() throws Exception {
+        String secondUsername = "second_" + username;
+        String secondEmail = secondUsername + "@example.com";
+        String targetUsername = "shared_" + username;
+
+        List<String> emails = List.of(email, secondEmail);
+
+        List<String> tokens = List.of(
+                registerVerifiedAccount(email, username),
+                registerVerifiedAccount(secondEmail, secondUsername)
+        );
+
+        CyclicBarrier barrier = new CyclicBarrier(2);
+
+        doAnswer(invocation -> {
+            Boolean exists = jdbcTemplate.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM users WHERE username = ?)",
+                    Boolean.class,
+                    targetUsername
+            );
+
+            barrier.await(10, TimeUnit.SECONDS);
+
+            return exists;
+        }).when(userRepository).existsByUsername(targetUsername);
+
+        AtomicInteger sequence = new AtomicInteger();
+
+        List<Integer> statuses = runConcurrently(2, () -> {
+            int index = sequence.getAndIncrement();
+
+            ResultActions result = mockMvc.perform(
+                    patch("/api/auth/me")
+                            .servletPath("/api/auth/me")
+                            .header(
+                                    "Authorization",
+                                    "Bearer " + tokens.get(index)
+                            )
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "email", emails.get(index),
+                                    "username", targetUsername
+                            )))
+            );
+
+            return conflictStatus(
+                    result,
+                    Messages.USERNAME_ALREADY_EXISTS
+            );
+        });
+
+        assertEquals(List.of(200, 409), statuses);
+
+        User winner = userRepository.findByUsername(targetUsername)
+                .orElseThrow();
+
+        int winnerIndex = emails.indexOf(winner.getEmail());
+
+        assertTrue(winnerIndex >= 0);
+
+        int loserIndex = 1 - winnerIndex;
+
+        User loser = userRepository.findByEmail(emails.get(loserIndex))
+                .orElseThrow();
+
+        assertEquals(
+                loserIndex == 0 ? username : secondUsername,
+                loser.getUsername()
+        );
+
+        profile(tokens.get(winnerIndex))
+                .andExpect(status().isUnauthorized());
+
+        profile(tokens.get(loserIndex))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @EnabledIfSystemProperty(
+            named = "nht.auth-test.driver",
+            matches = "org[.]postgresql[.]Driver"
+    )
+    @DisplayName("Конкурентное изменение email возвращает HTTP 409")
+    void concurrentEmailChanges_returnsConflict() throws Exception {
+        String secondUsername = "second_" + username;
+        String secondEmail = secondUsername + "@example.com";
+
+        List<String> emails = List.of(email, secondEmail);
+
+        List<String> tokens = List.of(
+                registerVerifiedAccount(email, username),
+                registerVerifiedAccount(secondEmail, secondUsername)
+        );
+
+        List<Long> userIds = List.of(
+                userRepository.findByEmail(email).orElseThrow().getId(),
+                userRepository.findByEmail(secondEmail).orElseThrow().getId()
+        );
+
+        for (Long userId : userIds) {
+            EmailVerificationToken token =
+                    tokenRepository.findByUserId(userId).orElseThrow();
+
+            token.setCreatedAt(
+                    LocalDateTime.now().minusMinutes(2)
+            );
+
+            tokenRepository.saveAndFlush(token);
+        }
+
+        for (String jwt : tokens) {
+            postRequest("/me/email-change/request", Map.of(
+                    "newEmail", newEmail,
+                    "currentPassword", PASSWORD
+            ), jwt)
+                    .andExpect(status().isNoContent());
+        }
+
+        ArgumentCaptor<String> captor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService, times(2))
+                .sendVerificationCode(
+                        eq(newEmail),
+                        captor.capture(),
+                        any(LocalDateTime.class)
+                );
+
+        List<String> codes = captor.getAllValues();
+
+        CyclicBarrier barrier = new CyclicBarrier(2);
+
+        doAnswer(invocation -> {
+            Boolean exists = jdbcTemplate.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM users WHERE email = ?)",
+                    Boolean.class,
+                    newEmail
+            );
+
+            barrier.await(10, TimeUnit.SECONDS);
+
+            return exists;
+        }).when(userRepository).existsByEmail(newEmail);
+
+        AtomicInteger sequence = new AtomicInteger();
+
+        List<Integer> statuses = runConcurrently(2, () -> {
+            int index = sequence.getAndIncrement();
+
+            ResultActions result = postRequest(
+                    "/me/email-change/confirm",
+                    Map.of(
+                            "newEmail", newEmail,
+                            "code", codes.get(index)
+                    ),
+                    tokens.get(index)
+            );
+
+            return conflictStatus(
+                    result,
+                    Messages.USER_EMAIL_ALREADY_EXISTS
+            );
+        });
+
+        assertEquals(List.of(204, 409), statuses);
+
+        User winner = userRepository.findByEmail(newEmail)
+                .orElseThrow();
+
+        int winnerIndex = userIds.indexOf(winner.getId());
+
+        assertTrue(winnerIndex >= 0);
+
+        int loserIndex = 1 - winnerIndex;
+
+        User loser = userRepository.findById(userIds.get(loserIndex))
+                .orElseThrow();
+
+        assertEquals(emails.get(loserIndex), loser.getEmail());
+        assertTrue(loser.isEmailVerified());
+
+        assertNotNull(
+                tokenRepository.findByUserId(winner.getId())
+                        .orElseThrow()
+                        .getUsedAt()
+        );
+
+        assertNull(
+                tokenRepository.findByUserId(loser.getId())
+                        .orElseThrow()
+                        .getUsedAt()
+        );
+
+        profile(tokens.get(winnerIndex))
+                .andExpect(status().isUnauthorized());
+
+        profile(tokens.get(loserIndex))
+                .andExpect(status().isOk());
+    }
+
+    private String registerVerifiedAccount(
+            String accountEmail,
+            String accountUsername
+    ) throws Exception {
+        postRequest("/register", Map.of(
+                "email", accountEmail,
+                "username", accountUsername,
+                "password", PASSWORD
+        ))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> captor =
+                ArgumentCaptor.forClass(String.class);
+
+        verify(verificationMailService)
+                .sendVerificationCode(
+                        eq(accountEmail),
+                        captor.capture(),
+                        any(LocalDateTime.class)
+                );
+
+        postRequest("/email-verification/confirm", Map.of(
+                "email", accountEmail,
+                "code", captor.getValue(),
+                "password", PASSWORD
+        ))
+                .andExpect(status().isNoContent());
+
+        String response = postRequest("/login", Map.of(
+                "username", accountUsername,
+                "password", PASSWORD
+        ))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response)
+                .get("token")
+                .asText();
+    }
+
+    private int conflictStatus(
+            ResultActions result,
+            String expectedMessage
+    ) throws Exception {
+        int responseStatus = result.andReturn()
+                .getResponse()
+                .getStatus();
+
+        if (responseStatus == 409) {
+            result.andExpect(
+                    jsonPath("$.message").value(expectedMessage)
+            );
+        }
+
+        return responseStatus;
     }
 
     private String register() throws Exception {
