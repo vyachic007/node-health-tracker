@@ -160,12 +160,13 @@ POSTGRES_PORT=5433
 
 APP_PORT=8081
 
-JWT_SECRET=your_jwt_secret
+JWT_SECRET=
+EMAIL_VERIFICATION_CODE_SECRET=
 JWT_EXPIRATION_MS=86400000
 
-ADMIN_USERNAME=admin
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=admin
+ADMIN_USERNAME=
+ADMIN_EMAIL=
+ADMIN_PASSWORD=
 
 MAIL_HOST=smtp.example.com
 MAIL_PORT=465
@@ -202,6 +203,23 @@ cp .env.example .env
 ```
 
 После этого нужно заполнить переменные окружения.
+
+Для JWT_SECRET и EMAIL_VERIFICATION_CODE_SECRET необходимо отдельно
+сгенерировать два различных секретных ключа:
+
+    openssl rand -hex 32
+    openssl rand -hex 32
+
+Каждый ключ должен содержать не менее 32 байт.
+Секретные ключи и пароли необходимо хранить в локальном файле .env
+или в защищённых переменных окружения.
+
+При локальном запуске backend переменные окружения необходимо
+передать процессу Java через терминал или конфигурацию IDE.
+
+Изменение JWT_SECRET аннулирует ранее выданные JWT.
+Изменение EMAIL_VERIFICATION_CODE_SECRET делает ранее выданные
+коды подтверждения электронной почты недействительными.
 
 ### 3. Собрать backend
 

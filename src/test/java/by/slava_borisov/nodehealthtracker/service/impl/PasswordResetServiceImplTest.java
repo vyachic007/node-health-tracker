@@ -1,6 +1,5 @@
 package by.slava_borisov.nodehealthtracker.service.impl;
 
-import by.slava_borisov.nodehealthtracker.config.PasswordResetProperties;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
@@ -50,9 +49,6 @@ class PasswordResetServiceImplTest {
     private PasswordResetMailService passwordResetMailService;
 
     @Mock
-    private PasswordResetProperties passwordResetProperties;
-
-    @Mock
     private EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @InjectMocks
@@ -91,7 +87,6 @@ class PasswordResetServiceImplTest {
     @DisplayName("Запросить сброс пароля - успешно")
     void requestPasswordReset_success() {
         PasswordResetRequest request = new PasswordResetRequest("test@example.com");
-        when(passwordResetProperties.isLogToken()).thenReturn(false);
         when(userRepository.findByEmailForUpdate("test@example.com")).thenReturn(Optional.of(activeUser));
         when(passwordResetTokenRepository.save(any(PasswordResetToken.class))).thenReturn(validToken);
 

@@ -1,6 +1,5 @@
 package by.slava_borisov.nodehealthtracker.service.impl;
 
-import by.slava_borisov.nodehealthtracker.config.PasswordResetProperties;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetConfirmRequest;
 import by.slava_borisov.nodehealthtracker.dto.user.PasswordResetRequest;
 import by.slava_borisov.nodehealthtracker.exception.InvalidOperationException;
@@ -42,7 +41,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetMailService passwordResetMailService;
-    private final PasswordResetProperties passwordResetProperties;
     private final EmailVerificationTokenRepository emailVerificationTokenRepository;
 
     @Override
@@ -182,14 +180,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 rawToken,
                 savedToken.getExpiresAt()
         );
-
-        if (passwordResetProperties.isLogToken()) {
-            log.info(
-                    "DEV password reset token for username={}: {}",
-                    user.getUsername(),
-                    rawToken
-            );
-        }
     }
 
     private void validatePasswordResetToken(PasswordResetToken passwordResetToken) {

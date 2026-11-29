@@ -5,8 +5,6 @@ services:
       dockerfile: Dockerfile
     container_name: node-health-tracker-app
     restart: unless-stopped
-    ports:
-      - "8081:8081"
     depends_on:
       db:
         condition: service_healthy
@@ -22,7 +20,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SPRING_LIQUIBASE_ENABLED: "true"
 
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      EMAIL_VERIFICATION_CODE_SECRET: ${EMAIL_VERIFICATION_CODE_SECRET:?EMAIL_VERIFICATION_CODE_SECRET is required}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS}
 
       MAIL_HOST: ${MAIL_HOST}
@@ -45,8 +44,6 @@ services:
       VK_GROUP_ID: ${VK_GROUP_ID}
       VK_CONFIRMATION_CODE: ${VK_CONFIRMATION_CODE}
       VK_CALLBACK_SECRET: ${VK_CALLBACK_SECRET}
-
-      PASSWORD_RESET_LOG_TOKEN: ${PASSWORD_RESET_LOG_TOKEN}
 
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
